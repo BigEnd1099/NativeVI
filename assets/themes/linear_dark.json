@@ -1,0 +1,20 @@
+{
+  "id": "linear_dark",
+  "name": "Linear Dark",
+  "colors": {
+    "bg_backdrop": "#08090DF6",
+    "bg_panel": "#121214FA",
+    "bg_header": "#0D0E12FF",
+    "bg_row_sel": "#20222AFF",
+    "bg_row_alt": "#0E0F13B4",
+    "border_crisp": "#23252AFF",
+    "border_active": "#3E424EFF",
+    "text_primary": "#F4F5F8FF",
+    "text_secondary": "#989DA6FF",
+    "text_muted": "#606570FF",
+    "accent_primary": "#5E6AD2FF",
+    "accent_success": "#27A644FF",
+    "accent_warn": "#D99B26FF",
+    "accent_danger": "#E5484DFF"
+  }
+}

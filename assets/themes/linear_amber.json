@@ -1,0 +1,20 @@
+{
+  "id": "linear_amber",
+  "name": "Linear Amber",
+  "colors": {
+    "bg_backdrop": "#0A0908F6",
+    "bg_panel": "#141210FA",
+    "bg_header": "#0F0D0BFF",
+    "bg_row_sel": "#262019FF",
+    "bg_row_alt": "#110F0CB4",
+    "border_crisp": "#2B251FFF",
+    "border_active": "#524436FF",
+    "text_primary": "#F7F4EFFF",
+    "text_secondary": "#ADA398FF",
+    "text_muted": "#70685FFF",
+    "accent_primary": "#E59A3CFF",
+    "accent_success": "#3EA85BFF",
+    "accent_warn": "#F0B446FF",
+    "accent_danger": "#E5534BFF"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "God Cruise",
+  "description": "Enables God Mode, Never Wanted, Vehicle God Mode, Bulletproof Tyres, and Infinite Fuel & Nitrous.",
+  "steps": [
+    { "op": "set_feature", "id": "player.god_mode", "value": 1.0 },
+    { "op": "set_feature", "id": "player.never_wanted", "value": 1.0 },
+    { "op": "set_feature", "id": "vopt.god_mode", "value": 1.0 },
+    { "op": "set_feature", "id": "vopt.bulletproof_tyres", "value": 1.0 },
+    { "op": "set_feature", "id": "vopt.inf_fuel_nitro", "value": 1.0 },
+    { "op": "invoke_action", "id": "vopt.repair", "arg": 0 }
+  ]
+}

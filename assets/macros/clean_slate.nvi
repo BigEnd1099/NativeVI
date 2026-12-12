@@ -1,0 +1,12 @@
+{
+  "name": "Clean Slate",
+  "description": "Turns off all active toggles, heals player, clears wanted stars, and repairs/washes current vehicle.",
+  "steps": [
+    { "op": "invoke_action", "id": "settings.turn_all_off", "arg": 0 },
+    { "op": "wait_ms", "ms": 50 },
+    { "op": "invoke_action", "id": "player.heal_now", "arg": 0 },
+    { "op": "invoke_action", "id": "player.clear_wanted", "arg": 0 },
+    { "op": "invoke_action", "id": "vopt.repair", "arg": 0 },
+    { "op": "invoke_action", "id": "vopt.wash", "arg": 0 }
+  ]
+}

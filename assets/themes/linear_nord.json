@@ -1,0 +1,20 @@
+{
+  "id": "linear_nord",
+  "name": "Linear Nord",
+  "colors": {
+    "bg_backdrop": "#10141BF6",
+    "bg_panel": "#171C24FA",
+    "bg_header": "#13171FFF",
+    "bg_row_sel": "#252E3DFF",
+    "bg_row_alt": "#141921B4",
+    "border_crisp": "#2A3342FF",
+    "border_active": "#47566EFF",
+    "text_primary": "#ECEFF4FF",
+    "text_secondary": "#A5B1C2FF",
+    "text_muted": "#6B778AFF",
+    "accent_primary": "#88C0D0FF",
+    "accent_success": "#A3BE8CFF",
+    "accent_warn": "#EBCB8BFF",
+    "accent_danger": "#BF616AFF"
+  }
+}

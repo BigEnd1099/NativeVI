@@ -1,0 +1,20 @@
+{
+  "id": "linear_hc",
+  "name": "Linear High-Contrast",
+  "colors": {
+    "bg_backdrop": "#040507FC",
+    "bg_panel": "#0B0C10FC",
+    "bg_header": "#06070AFF",
+    "bg_row_sel": "#1C2130FF",
+    "bg_row_alt": "#090A0EC8",
+    "border_crisp": "#363A45FF",
+    "border_active": "#7484ECFF",
+    "text_primary": "#FFFFFFFF",
+    "text_secondary": "#C5CAD4FF",
+    "text_muted": "#7D8594FF",
+    "accent_primary": "#7A88FFFF",
+    "accent_success": "#2EC454FF",
+    "accent_warn": "#F2B035FF",
+    "accent_danger": "#FF5C61FF"
+  }
+}

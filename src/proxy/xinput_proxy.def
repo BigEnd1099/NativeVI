@@ -1,0 +1,9 @@
+LIBRARY xinput1_4
+EXPORTS
+    XInputGetState              = NVI_XInputGetState              @2
+    XInputSetState              = NVI_XInputSetState              @3
+    XInputGetCapabilities       = NVI_XInputGetCapabilities       @4
+    XInputEnable                = NVI_XInputEnable                @5
+    XInputGetBatteryInformation = NVI_XInputGetBatteryInformation @7
+    XInputGetKeystroke          = NVI_XInputGetKeystroke          @8
+    XInputGetAudioDeviceIds     = NVI_XInputGetAudioDeviceIds     @10

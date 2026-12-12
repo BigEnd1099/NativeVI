@@ -1,0 +1,12 @@
+{
+  "name": "Cinematic Sunset",
+  "description": "Locks time to 18:30 golden hour, sets Extra Sunny weather, smooth ocean waves, and cleans outfit.",
+  "steps": [
+    { "op": "invoke_action", "id": "world.sunset", "arg": 0 },
+    { "op": "set_feature", "id": "world.pause_clock", "value": 1.0 },
+    { "op": "set_feature", "id": "world.weather", "value": 3.0 },
+    { "op": "invoke_action", "id": "world.transition_weather", "arg": 0 },
+    { "op": "set_feature", "id": "world.ocean_beaufort", "value": 2.0 },
+    { "op": "invoke_action", "id": "wardrobe.clean_now", "arg": 0 }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "schema": "nativevi.denylist.v1",
+  "deny_hashes": [
+    "0xE9E059751754C3C4",
+    "0x3B9F0298A695E807"
+  ]
+}

@@ -1,0 +1,19 @@
+LIBRARY version
+EXPORTS
+    GetFileVersionInfoA         = NVI_GetFileVersionInfoA
+    GetFileVersionInfoByHandle  = NVI_GetFileVersionInfoByHandle
+    GetFileVersionInfoExA       = NVI_GetFileVersionInfoExA
+    GetFileVersionInfoExW       = NVI_GetFileVersionInfoExW
+    GetFileVersionInfoSizeA     = NVI_GetFileVersionInfoSizeA
+    GetFileVersionInfoSizeExA   = NVI_GetFileVersionInfoSizeExA
+    GetFileVersionInfoSizeExW   = NVI_GetFileVersionInfoSizeExW
+    GetFileVersionInfoSizeW     = NVI_GetFileVersionInfoSizeW
+    GetFileVersionInfoW         = NVI_GetFileVersionInfoW
+    VerFindFileA                = NVI_VerFindFileA
+    VerFindFileW                = NVI_VerFindFileW
+    VerInstallFileA             = NVI_VerInstallFileA
+    VerInstallFileW             = NVI_VerInstallFileW
+    VerLanguageNameA            = NVI_VerLanguageNameA
+    VerLanguageNameW            = NVI_VerLanguageNameW
+    VerQueryValueA              = NVI_VerQueryValueA
+    VerQueryValueW              = NVI_VerQueryValueW

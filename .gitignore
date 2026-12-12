@@ -1,0 +1,10 @@
+build/
+out/
+.vs/
+*.user
+*.suo
+*.log
+*.tmp
+_deps/
+CMakeCache.txt
+CMakeFiles/
