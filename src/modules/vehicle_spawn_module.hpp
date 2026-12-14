@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #pragma once
 #include "common/feature_registry.hpp"
 #include "core/fiber_scheduler.hpp"
@@ -31,6 +35,7 @@ private:
 
     bool warp_into_seat_ = true;
     bool unlock_hotwire_ = true;
+    bool auto_remove_tracker_ = true;
     bool delete_previous_ = true;
     bool max_fuel_nitro_ = true;
     rage::EntityHandle last_spawned_{};

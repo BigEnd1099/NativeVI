@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #pragma once
 #include <algorithm>
 #include <array>

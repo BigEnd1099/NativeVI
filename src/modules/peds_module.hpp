@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #pragma once
 #include "common/feature_registry.hpp"
 #include "core/fiber_scheduler.hpp"
@@ -22,6 +26,7 @@ public:
 
     void spawn_ped_model(uint64_t model_hash, const std::string& label);
     void dismiss_spawned_peds();
+    void on_script_tick(double dt_seconds);
 
 private:
     FeatureRegistry* reg_ = nullptr;
@@ -34,6 +39,8 @@ private:
     bool spawn_as_bodyguard_ = true;
     bool bodyguard_invincible_ = false;
     std::vector<rage::EntityHandle> spawned_peds_;
+    std::vector<uint8_t> valid_mask_; // 0=unchecked, 1=invalid, 2=valid spawnable ped
+    size_t validate_cursor_ = 0;
 };
 
 } // namespace nvi::modules

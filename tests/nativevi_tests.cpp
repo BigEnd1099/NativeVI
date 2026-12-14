@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "common/feature_registry.hpp"
 #include "common/hash.hpp"
 #include "common/i18n.hpp"
@@ -18,8 +22,10 @@
 #include "modules/creator_module.hpp"
 #include "modules/inspector_module.hpp"
 #include "modules/mission_module.hpp"
+#include "modules/player_module.hpp"
 #include "modules/root_menu.hpp"
 #include "modules/vehicle_options_module.hpp"
+#include "modules/vehicle_spawn_module.hpp"
 #include "modules/visuals_module.hpp"
 #include "render/hdr_math.hpp"
 #include "render/theme.hpp"
@@ -535,8 +541,17 @@ void test_vehicle_customs_module() {
     NVI_CHECK(vopt.engine_stage() == 4 && vopt.brakes_stage() == 3 &&
               vopt.body_part(0) == 5 && vopt.primary_color_idx() == 3 &&
               vopt.nitro_installed() && vopt.extra_enabled(0) &&
-              vopt.discovered_slot_count() >= 5,
-              "Vehicle Customs individual upgrades and slot scanner update state cleanly");
+              vopt.discovered_slot_count() >= 8,
+              "Vehicle Customs upgrades, slot scanner, and RAGE9 +0x28 scrArray decoder work cleanly");
+
+    vopt.apply_paint();
+    fibers.tick(0.016);
+    vopt.cycle_vehicle_preset(1);
+    fibers.tick(0.016);
+    vopt.restore_original_paint();
+    fibers.tick(0.016);
+    NVI_CHECK(vopt.primary_color_idx() == 0 && !inv.is_quarantined(0xCC9674C536710C5CULL),
+              "Vehicle Customs paint apply/restore and preset cycle run with zero SEH faults");
 
     vopt.max_out_performance();
     fibers.tick(0.016);
@@ -546,6 +561,57 @@ void test_vehicle_customs_module() {
     fibers.tick(0.016);
     NVI_CHECK(vopt.engine_stage() == 0 && vopt.body_part(0) == 0 && !vopt.nitro_installed() && !vopt.extra_enabled(0),
               "Reset All Mods to Stock clears all upgrades");
+
+    vopt.shutdown();
+    fibers.shutdown();
+}
+
+void test_vehicle_spawn_strips_tracker_and_claims() {
+    nvi::FeatureRegistry reg;
+    nvi::rage::NativeInvoker inv;
+    inv.configure(nvi::rage::InvokeBackend::MockPreview, 0, nullptr);
+    nvi::core::FiberScheduler fibers;
+    fibers.init_on_script_thread();
+    nvi::core::OnlineGuard online;
+    nvi::modules::VehicleSpawnModule vspawn;
+    vspawn.init(&reg, &inv, &fibers, &online, nullptr, nullptr);
+
+    vspawn.spawn_vehicle(nvi::hash::joaat32("thrax"), "Thrax");
+    fibers.tick(0.016);
+    NVI_CHECK(inv.mock_state().veh_owned_by_player &&
+              !inv.mock_state().veh_stolen &&
+              !inv.mock_state().veh_has_tracker,
+              "Spawned Thrax automatically clears stolen flag, claims ownership, and strips tracker");
+
+    reg.set_value("vspawn.auto_remove_tracker", 0.f);
+    vspawn.spawn_vehicle(nvi::hash::joaat32("thrax"), "ThraxTracked");
+    fibers.tick(0.016);
+    NVI_CHECK(inv.mock_state().veh_owned_by_player &&
+              !inv.mock_state().veh_stolen &&
+              inv.mock_state().veh_has_tracker,
+              "Disabling Auto Remove Tracker leaves factory tracker intact on spawn");
+    reg.set_value("vspawn.auto_remove_tracker", 1.f);
+
+    // Verify Remove Tracker and Claim Ownership are separated independent actions in Vehicle Options
+    nvi::modules::VehicleOptionsModule vopt;
+    nvi::core::OnlineGuard online2;
+    nvi::input::InputManager input2;
+    vopt.init(&reg, &inv, &fibers, &online2, &input2, nullptr);
+
+    nvi::rage::EntityHandle stolen_veh{};
+    inv.spawn_vehicle(nvi::hash::joaat32("thrax"), {}, 0.f, stolen_veh);
+    NVI_CHECK(inv.mock_state().veh_has_tracker && inv.mock_state().veh_stolen && !inv.mock_state().veh_owned_by_player,
+              "Freshly spawned mock vehicle starts tracked, stolen, and unowned");
+
+    reg.invoke_action("vopt.remove_tracker");
+    fibers.tick(0.016);
+    NVI_CHECK(!inv.mock_state().veh_has_tracker && inv.mock_state().veh_stolen && !inv.mock_state().veh_owned_by_player,
+              "Remove Tracker removes tracker without claiming ownership");
+
+    reg.invoke_action("vopt.claim_ownership");
+    fibers.tick(0.016);
+    NVI_CHECK(inv.mock_state().veh_owned_by_player && !inv.mock_state().veh_stolen,
+              "Claim Ownership sets player ownership and clears stolen state");
 
     vopt.shutdown();
     fibers.shutdown();
@@ -632,6 +698,58 @@ void test_inspector_visuals_mission_and_themes() {
     fibers.shutdown();
 }
 
+void test_input_single_step_and_wallet() {
+    using namespace nvi::input;
+
+    // 1. WndProc + poll_gamepad fallback must emit only 1 NavEvent per key press
+    InputManager im;
+    im.init();
+    im.set_gate_state(true, false, false);
+    const LPARAM down_lp = (0x50ULL << 16) | (1ULL << 24); // Extended VK_DOWN
+    NVI_CHECK(im.handle_wndproc(nullptr, WM_KEYDOWN, VK_DOWN, down_lp, true, false, false),
+              "WndProc consumes VK_DOWN when menu open");
+    im.poll_gamepad();
+    auto navs = im.drain_nav_events();
+    NVI_CHECK(navs.size() == 1 && navs[0] == NavEvent::Down,
+              "WndProc + poll_gamepad emits exact single Down event (no menu skip)");
+    im.handle_wndproc(nullptr, WM_KEYUP, VK_DOWN, down_lp | (1ULL << 30) | (1ULL << 31), true, false, false);
+    im.shutdown();
+
+    // 2. PlayerModule wallet & pocket cash actions in MockPreview
+    nvi::FeatureRegistry reg;
+    nvi::rage::NativeInvoker inv;
+    inv.configure(nvi::rage::InvokeBackend::MockPreview, 0, nullptr);
+    nvi::core::FiberScheduler fibers;
+    fibers.init_on_script_thread();
+    nvi::core::OnlineGuard online;
+    InputManager player_in;
+    player_in.init();
+
+    nvi::modules::PlayerModule player;
+    player.init(&reg, &inv, &fibers, &online, &player_in, nullptr);
+    player.on_script_tick(0.016);
+    NVI_CHECK(inv.mock_state().cash_wallet == 4250, "Mock wallet initialized at $4250");
+
+    // Default preset idx 2 = $100,000
+    reg.invoke_action("player.add_wallet_cash", 0);
+    fibers.tick(0.016);
+    Sleep(75);
+    fibers.tick(0.08);
+    player.on_script_tick(0.016);
+    NVI_CHECK(inv.mock_state().cash_wallet == 104250,
+              "Add Wallet Cash increments inventory wallet by $100,000");
+
+    reg.invoke_action("player.add_pocket_cash", 0);
+    fibers.tick(0.016);
+    player.on_script_tick(0.016);
+    NVI_CHECK(inv.mock_state().ped_money == 65000,
+              "Add Ped Pocket Cash clamps carried ped cash safely at $65,000");
+
+    player.shutdown();
+    player_in.shutdown();
+    fibers.shutdown();
+}
+
 } // namespace
 
 int main() {
@@ -648,7 +766,9 @@ int main() {
     test_search_persistence_macros_and_plugins();
     test_host_layer_and_input_gate();
     test_vehicle_customs_module();
+    test_vehicle_spawn_strips_tracker_and_claims();
     test_inspector_visuals_mission_and_themes();
+    test_input_single_step_and_wallet();
 
     std::printf("\nTotal failures: %d\n", g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "common/i18n.hpp"
 #include "common/logger.hpp"
 #include "common/paths.hpp"
@@ -58,6 +62,7 @@ void refresh_locales() {
     std::lock_guard lock(g_i18n_mu);
     g_packs.clear();
     scan_dir(paths::assets_dir() / L"locales");
+    scan_dir(paths::install_root() / L"NativeVI_Core" / L"assets" / L"locales");
     scan_dir(paths::user_data_root() / L"locales");
     if (g_packs.find(g_active_code) == g_packs.end()) {
         if (g_packs.find("en-US") != g_packs.end()) {

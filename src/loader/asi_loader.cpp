@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
@@ -11,12 +15,11 @@
 #include <cstring>
 #include <filesystem>
 #include <mutex>
-#include <shlobj.h>
 #include <string>
 
 namespace {
 
-// Minimal binary-compatible VISE ABI 1.1 header slice (cleanroom MIT)
+// Minimal binary-compatible VISE ABI 1.1 header slice (cleanroom implementation)
 #pragma pack(push, 8)
 struct ViseHostApiSlice {
     uint32_t size;
@@ -90,27 +93,39 @@ struct DeviceQueueEntry {
 };
 DeviceQueueEntry g_device_queues[16]{};
 
+void write_log_line(const std::filesystem::path& path, const SYSTEMTIME& st, const char* msg) {
+    if (path.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    FILE* f = _wfopen(path.c_str(), L"ab");
+    if (!f) return;
+    std::fprintf(f, "[%02u:%02u:%02u.%03u] %s\n", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, msg);
+    std::fclose(f);
+}
+
 void loader_log(const char* fmt, ...) {
     static std::mutex s_log_mu;
     std::lock_guard<std::mutex> lock(s_log_mu);
-    PWSTR local_app = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app)) || !local_app) return;
-    std::filesystem::path log_dir = std::filesystem::path(local_app) / L"NativeVI" / L"logs";
-    CoTaskMemFree(local_app);
-    std::error_code ec;
-    std::filesystem::create_directories(log_dir, ec);
-    FILE* f = _wfopen((log_dir / L"asi_loader.log").c_str(), L"ab");
-    if (!f) return;
-    SYSTEMTIME st{};
-    GetLocalTime(&st);
-    std::fprintf(f, "[%02u:%02u:%02u.%03u] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+    char buf[1024]{};
     va_list ap;
     va_start(ap, fmt);
-    std::vfprintf(f, fmt, ap);
+    std::vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    std::fputc('\n', f);
-    std::fclose(f);
+
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+
+    if (!g_install_dir.empty()) {
+        write_log_line(g_install_dir / L"NativeVI_loader.log", st, buf);
+    }
+    wchar_t local_app[MAX_PATH]{};
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local_app, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        write_log_line(std::filesystem::path(local_app) / L"NativeVI" / L"logs" / L"asi_loader.log", st, buf);
+    }
 }
+
+std::atomic<bool> g_script_tick_started{false};
 
 using ExecuteCommandListsFn = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
@@ -302,6 +317,22 @@ HRESULT STDMETHODCALLTYPE hook_resize_buffers(
 bool install_dx12_hooks() {
     if (g_dx12_hooks_installed) return true;
 
+    HMODULE dxgi_mod = GetModuleHandleW(L"dxgi.dll");
+    HMODULE d3d12_mod = GetModuleHandleW(L"d3d12.dll");
+    if (!dxgi_mod || !d3d12_mod) {
+        loader_log("install_dx12_hooks waiting: dxgi=%p d3d12=%p", dxgi_mod, d3d12_mod);
+        return false;
+    }
+
+    using CreateDXGIFactory1Fn = HRESULT(WINAPI*)(REFIID, void**);
+    using D3D12CreateDeviceFn = HRESULT(WINAPI*)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**);
+    auto create_factory_fn = reinterpret_cast<CreateDXGIFactory1Fn>(GetProcAddress(dxgi_mod, "CreateDXGIFactory1"));
+    auto create_device_fn = reinterpret_cast<D3D12CreateDeviceFn>(GetProcAddress(d3d12_mod, "D3D12CreateDevice"));
+    if (!create_factory_fn || !create_device_fn) {
+        loader_log("install_dx12_hooks: missing exports factory=%p dev=%p", create_factory_fn, create_device_fn);
+        return false;
+    }
+
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = DefWindowProcW;
@@ -312,6 +343,7 @@ bool install_dx12_hooks() {
     HWND dummy_hwnd = CreateWindowExW(
         0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64, nullptr, nullptr, wc.hInstance, nullptr);
     if (!dummy_hwnd) {
+        loader_log("install_dx12_hooks: CreateWindowExW failed err=%lu", GetLastError());
         UnregisterClassW(wc.lpszClassName, wc.hInstance);
         return false;
     }
@@ -322,11 +354,27 @@ bool install_dx12_hooks() {
     ID3D12CommandQueue* queue = nullptr;
     IDXGISwapChain1* sc1 = nullptr;
 
-    if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) &&
-        SUCCEEDED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
+    HRESULT hr = create_factory_fn(IID_PPV_ARGS(&factory));
+    loader_log("install_dx12_hooks: Step1 CreateDXGIFactory1 hr=0x%08lX", static_cast<unsigned long>(hr));
+    if (SUCCEEDED(hr) && factory) {
+        hr = create_device_fn(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device));
+        loader_log("install_dx12_hooks: Step2 D3D12CreateDevice(hw) hr=0x%08lX", static_cast<unsigned long>(hr));
+        if (FAILED(hr)) {
+            IDXGIAdapter* warp = nullptr;
+            if (SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))) && warp) {
+                hr = create_device_fn(warp, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device));
+                warp->Release();
+                loader_log("install_dx12_hooks: Step2b D3D12CreateDevice(warp) hr=0x%08lX", static_cast<unsigned long>(hr));
+            }
+        }
+    }
+
+    if (SUCCEEDED(hr) && device) {
         D3D12_COMMAND_QUEUE_DESC qd{};
         qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        if (SUCCEEDED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)))) {
+        hr = device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue));
+        loader_log("install_dx12_hooks: Step3 CreateCommandQueue hr=0x%08lX", static_cast<unsigned long>(hr));
+        if (SUCCEEDED(hr) && queue) {
             DXGI_SWAP_CHAIN_DESC1 sd{};
             sd.BufferCount = 2;
             sd.Width = 64;
@@ -336,15 +384,19 @@ bool install_dx12_hooks() {
             sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
             sd.SampleDesc.Count = 1;
 
-            if (SUCCEEDED(factory->CreateSwapChainForHwnd(queue, dummy_hwnd, &sd, nullptr, nullptr, &sc1))) {
+            hr = factory->CreateSwapChainForHwnd(queue, dummy_hwnd, &sd, nullptr, nullptr, &sc1);
+            loader_log("install_dx12_hooks: Step4 CreateSwapChainForHwnd hr=0x%08lX", static_cast<unsigned long>(hr));
+            if (SUCCEEDED(hr) && sc1) {
                 void** q_vt = *reinterpret_cast<void***>(queue);
                 void** sc_vt = *reinterpret_cast<void***>(sc1);
 
                 MH_Initialize();
-                if (MH_CreateHook(q_vt[10], &hook_execute_command_lists, reinterpret_cast<void**>(&g_orig_execute_cmd_lists)) == MH_OK &&
-                    MH_CreateHook(sc_vt[8], &hook_present, reinterpret_cast<void**>(&g_orig_present)) == MH_OK &&
-                    MH_CreateHook(sc_vt[13], &hook_resize_buffers, reinterpret_cast<void**>(&g_orig_resize_buffers)) == MH_OK &&
-                    MH_CreateHook(sc_vt[22], &hook_present1, reinterpret_cast<void**>(&g_orig_present1)) == MH_OK) {
+                const MH_STATUS s0 = MH_CreateHook(q_vt[10], &hook_execute_command_lists, reinterpret_cast<void**>(&g_orig_execute_cmd_lists));
+                const MH_STATUS s1 = MH_CreateHook(sc_vt[8], &hook_present, reinterpret_cast<void**>(&g_orig_present));
+                const MH_STATUS s2 = MH_CreateHook(sc_vt[13], &hook_resize_buffers, reinterpret_cast<void**>(&g_orig_resize_buffers));
+                const MH_STATUS s3 = MH_CreateHook(sc_vt[22], &hook_present1, reinterpret_cast<void**>(&g_orig_present1));
+                loader_log("install_dx12_hooks: Step5 MH_CreateHook statuses=(%d,%d,%d,%d)", s0, s1, s2, s3);
+                if (s0 == MH_OK && s1 == MH_OK && s2 == MH_OK && s3 == MH_OK) {
                     MH_EnableHook(MH_ALL_HOOKS);
                     g_dx12_hooks_installed = true;
                     ok = true;
@@ -462,22 +514,29 @@ void resolve_paths() {
         dir = dir.parent_path();
     }
     g_install_dir = dir;
+    g_core_src = g_install_dir / L"NativeVI_Core.dll";
+    g_core_live_dir = g_install_dir / L"NativeVI_Core";
+}
+
+void resolve_core_fallbacks() {
     std::error_code ec;
+    const auto subfolder = g_core_live_dir / L"NativeVI_Core.dll";
     const auto direct = g_install_dir / L"NativeVI_Core.dll";
     const auto nested = g_install_dir / L"NativeVI" / L"NativeVI_Core.dll";
     const auto parent = g_install_dir.parent_path() / L"NativeVI_Core.dll";
-    if (std::filesystem::exists(direct, ec)) {
+    if (std::filesystem::exists(subfolder, ec)) {
+        g_core_src = subfolder;
+    } else if (std::filesystem::exists(direct, ec)) {
         g_core_src = direct;
     } else if (std::filesystem::exists(nested, ec)) {
         g_install_dir = g_install_dir / L"NativeVI";
         g_core_src = nested;
+        g_core_live_dir = g_install_dir / L"NativeVI_Core";
     } else if (std::filesystem::exists(parent, ec)) {
         g_install_dir = g_install_dir.parent_path();
         g_core_src = parent;
-    } else {
-        g_core_src = direct;
+        g_core_live_dir = g_install_dir / L"NativeVI_Core";
     }
-    g_core_live_dir = g_install_dir / L"NativeVI_Core";
 }
 
 void detect_vicehook() {
@@ -501,6 +560,9 @@ void detect_vicehook() {
 }
 
 void dispatch_script_tick(double dt) {
+    if (!g_script_tick_started.load(std::memory_order_relaxed)) {
+        g_script_tick_started.store(true, std::memory_order_release);
+    }
     InFlightGuard guard;
     if (!guard.entered) return;
     if (const auto* cb = g_core_cb.load(std::memory_order_acquire); cb && cb->on_script_tick) {
@@ -545,11 +607,11 @@ DWORD WINAPI standalone_tick_thread(LPVOID) {
 }
 
 DWORD WINAPI core_watch_thread(LPVOID) {
-    // Install DX12 hooks once (resident in NativeVI.asi)
-    const bool hooked = install_dx12_hooks();
-    loader_log("core_watch_thread started: install_dx12_hooks=%d", hooked ? 1 : 0);
+    resolve_core_fallbacks();
+    loader_log("core_watch_thread entered (host_kind=%u, core=%ls)",
+               static_cast<unsigned>(g_host_kind), g_core_src.c_str());
 
-    // Load initial NativeVI_Core.dll
+    // Load NativeVI_Core.dll FIRST so input/logging/natives initialize immediately
     WIN32_FILE_ATTRIBUTE_DATA fa{};
     if (GetFileAttributesExW(g_core_src.c_str(), GetFileExInfoStandard, &fa)) {
         load_core_from_disk(fa.ftLastWriteTime);
@@ -560,9 +622,25 @@ DWORD WINAPI core_watch_thread(LPVOID) {
         }
     }
 
+    int hook_retry_ticks = 0;
     while (!g_shutting_down.load(std::memory_order_acquire)) {
+        if (!g_dx12_hooks_installed) {
+            const bool ready_for_dx12 =
+                (g_host_kind != NVI_HOST_VICEHOOK || g_script_tick_started.load(std::memory_order_acquire)) &&
+                GetModuleHandleW(L"dxgi.dll") != nullptr &&
+                GetModuleHandleW(L"d3d12.dll") != nullptr;
+            if (ready_for_dx12 && (hook_retry_ticks++ % 4 == 0)) {
+                install_dx12_hooks();
+            }
+        }
         Sleep(500);
         if (g_shutting_down.load(std::memory_order_acquire)) break;
+        const auto subfolder_core = g_core_live_dir / L"NativeVI_Core.dll";
+        if (GetFileAttributesExW(subfolder_core.c_str(), GetFileExInfoStandard, &fa) &&
+            g_core_src != subfolder_core) {
+            g_core_src = subfolder_core;
+            g_core_last_write = {};
+        }
         if (GetFileAttributesExW(g_core_src.c_str(), GetFileExInfoStandard, &fa)) {
             if (CompareFileTime(&fa.ftLastWriteTime, &g_core_last_write) != 0) {
                 FILETIME now_ft{};
@@ -578,7 +656,7 @@ DWORD WINAPI core_watch_thread(LPVOID) {
     return 0;
 }
 
-void start_common() {
+void start_common(bool inside_loader_lock = false) {
     wchar_t mtx_name[64]{};
     std::swprintf(mtx_name, 64, L"Local\\NativeVI_OneCopy_%lu", GetCurrentProcessId());
     g_one_copy_mutex = CreateMutexW(nullptr, FALSE, mtx_name);
@@ -588,6 +666,9 @@ void start_common() {
     }
 
     resolve_paths();
+    if (!inside_loader_lock) {
+        loader_log("start_common: resolved install_dir");
+    }
     g_watch_thread = CreateThread(nullptr, 0, core_watch_thread, nullptr, 0, nullptr);
 }
 
@@ -677,9 +758,17 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_self_module = hinst;
         DisableThreadLibraryCalls(hinst);
-        // If ViceHook is already present, ViceHook calls InitializeASI() explicitly, OR if loaded by proxy, start standalone
-        HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
-        if (!vh && !GetModuleHandleW(L"vise_core.dll")) {
+        if (GetModuleHandleW(L"ViceHook.dll")) {
+            // ViceHook 0.3.2 loads .asi via LoadLibraryW without calling InitializeASI():
+            // register script synchronously and defer file I/O / Core loading to core_watch_thread.
+            if (!g_one_copy_mutex) {
+                detect_vicehook();
+                start_common(true);
+                if (g_one_copy_ok && g_host_kind == NVI_HOST_VICEHOOK && g_vh_register) {
+                    g_vh_register(g_self_module, &vicehook_script_main);
+                }
+            }
+        } else if (!GetModuleHandleW(L"vise_core.dll")) {
             HANDLE th = CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
                 Sleep(150);
                 InitializeASI();

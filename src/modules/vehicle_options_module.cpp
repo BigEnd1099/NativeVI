@@ -1,12 +1,18 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "modules/vehicle_options_module.hpp"
 #include "common/hash.hpp"
 #include "common/i18n.hpp"
 #include "common/logger.hpp"
+#include "core/seh_boundary.hpp"
 #include <Xinput.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace nvi::modules {
 
@@ -14,6 +20,7 @@ namespace {
 namespace nat {
 constexpr uint64_t PLAYER_PED_ID            = 0x6471F11FF69D8A77ULL;
 constexpr uint64_t DOES_ENTITY_EXIST        = 0xD1F0E9882BD42914ULL;
+constexpr uint64_t GET_ENTITY_MODEL         = 0x6DEF2C9A2589560CULL;
 constexpr uint64_t GET_VEHICLE_PED_IS_USING = 0xE5D157829F6B52FEULL;
 constexpr uint64_t SET_ENTITY_INVINCIBLE    = 0x3BD903475A3C78C9ULL;
 constexpr uint64_t GET_ENTITY_ROTATION      = 0x3CD34B701F635079ULL;
@@ -29,6 +36,19 @@ constexpr uint64_t SET_MIN_PETROL_FRACTION  = 0x6B5AE56CDDA2D72AULL;
 constexpr uint64_t OVERRIDE_NITROUS_CAP     = 0x20040CD6E8318D64ULL;
 constexpr uint64_t SET_NITROUS_LEVEL        = 0xF8608BD96BB7A1E7ULL;
 constexpr uint64_t SET_VEHICLE_DOORS_LOCKED = 0xF8A2AA2669087595ULL;
+constexpr uint64_t SET_VEHICLE_LOCKED_PED   = 0x88EA2F09E464074EULL;
+constexpr uint64_t SET_VEHICLE_NEEDS_HOTWIRE= 0xE645C63385285F13ULL;
+constexpr uint64_t SET_VEHICLE_NEEDS_KEYS   = 0xE0EF4FFB6A7C23C7ULL;
+constexpr uint64_t SET_VEHICLE_NEVER_UNLOCKS= 0xEF7185CF3B34C7C6ULL;
+constexpr uint64_t SET_VEHICLE_ALARM        = 0xAF1B44ADE11A2AB3ULL;
+constexpr uint64_t SET_VEHICLE_OWNED_PLAYER = 0x12C6863A44A5C057ULL;
+constexpr uint64_t SET_VEHICLE_CONSIDERED   = 0x93A7DA1AAB7FF2C7ULL;
+constexpr uint64_t SET_VEHICLE_IS_STOLEN    = 0x200DA36593CD037EULL;
+constexpr uint64_t IS_VEHICLE_STOLEN        = 0x14E9193CDDCCA2CFULL;
+constexpr uint64_t SET_VEHICLE_WANTED_INF   = 0x02AFE25D3E7BD0BFULL;
+constexpr uint64_t SET_VEHICLE_NO_STEAL_AMB = 0xA654094DF6368F51ULL;
+constexpr uint64_t SET_VEHICLE_LOCKED_ALL   = 0x56B70723DC7E6882ULL;
+constexpr uint64_t CLEAR_VEH_ACCESS_FLAGS   = 0xBF4D48DAFE1A0EC1ULL;
 constexpr uint64_t SET_VEHICLE_FWD_SPEED    = 0x60ED09180606D50BULL;
 constexpr uint64_t SET_VEHICLE_LIGHTS       = 0x6AD351829D60F5F1ULL;
 constexpr uint64_t SET_VEHICLE_SIREN        = 0xBF8DB1700AE93DC1ULL;
@@ -50,25 +70,33 @@ constexpr uint64_t SET_VEH_INDICATOR_LIGHTS = 0x1561A233A564614AULL;
 constexpr uint64_t SET_VEH_MUTED_SIRENS     = 0xA8F21F3C1960BF50ULL;
 
 // Granular RAGE9 Vehicle Customs & Mod-Item System (1.0.2.1 verified hashes)
-constexpr uint64_t SET_VEHICLE_MOD_KIT           = 0x3A33F4F946FA55EEULL;
-constexpr uint64_t GET_MOD_SLOTS_FOR_VEHICLE     = 0x2E5604C482904422ULL;
-constexpr uint64_t GET_MOD_ITEMS_FOR_SLOT        = 0x0E0FD900737C79F8ULL;
-constexpr uint64_t GET_CURRENT_MOD_ITEM_IN_SLOT  = 0x5F92584040AFFA8BULL;
-constexpr uint64_t PRELOAD_MOD_ITEM_ASSET        = 0x813BB26FB97959B2ULL;
-constexpr uint64_t ADD_MOD_ITEM_TO_VEHICLE       = 0xF8D9720AB9633C40ULL;
-constexpr uint64_t REMOVE_MOD_ITEM_FROM_VEHICLE  = 0xBAF45734DD937C4EULL;
-constexpr uint64_t GET_PURCHASABLE_PAINT_RGB     = 0xCC9674C536710C5CULL;
-constexpr uint64_t GET_VEHICLE_COLOURS           = 0x9CD285459F2C40F9ULL;
-constexpr uint64_t SET_TYRE_PRESET               = 0x26C8AB6462ED073BULL;
-constexpr uint64_t SET_VEHICLE_TYRE_BULLETPROOF  = 0x066BB7701A1F08A3ULL;
-constexpr uint64_t SET_VEHICLE_WHEELS_CAN_BREAK  = 0xFD8A04887C6EC83BULL;
-constexpr uint64_t SUPPRESS_NEONS_ON_VEHICLE     = 0x2D3301DFFC5A2B99ULL;
-constexpr uint64_t RESET_VEHICLE_PLATE_TEXT      = 0x627BE048D91DF1C7ULL;
-constexpr uint64_t IS_VEHICLE_EXTRA_TURNED_ON    = 0xDAE82BAE3137EEBDULL;
-constexpr uint64_t LOWER_CONVERTIBLE_ROOF        = 0x2B04D92D74EB602DULL;
-constexpr uint64_t RAISE_CONVERTIBLE_ROOF        = 0x7B979FB614C5499EULL;
-constexpr uint64_t GET_CONVERTIBLE_ROOF_STATE    = 0xB0FD0B996326BA85ULL;
-constexpr uint64_t REQUEST_VEH_HIGH_DETAIL       = 0x742DDCA87B47E108ULL;
+constexpr uint64_t SET_VEHICLE_MOD_KIT           = 0x3A33F4F946FA55EEULL; // h,i32->
+constexpr uint64_t GET_MOD_SLOTS_FOR_VEHICLE     = 0x2E5604C482904422ULL; // h,u64->
+constexpr uint64_t GET_MOD_ITEMS_FOR_SLOT        = 0x0E0FD900737C79F8ULL; // h,u32,u64,u64->
+constexpr uint64_t GET_MOD_ITEMS_IN_SLOT_ON_VEH  = 0xE51D7285C47A12D1ULL; // h,u32,u64->
+constexpr uint64_t GET_VEHICLE_MODEL_SLOT_ITEMS  = 0xC08ADF8833F50C7FULL; // u32,u32,u64->b
+constexpr uint64_t GET_MOD_ITEMS_ON_VEHICLE      = 0xA94B764BC661FD57ULL; // h,u64->
+constexpr uint64_t GET_MOD_KIT_ITEMS             = 0x16622DEA083F0D14ULL; // h,u64->b
+constexpr uint64_t GET_CURRENT_MOD_ITEM_IN_SLOT  = 0x5F92584040AFFA8BULL; // h,u32->i32
+constexpr uint64_t GET_VEHICLE_MOD_ITEM_SLOT     = 0xAC7E989CA0303B7AULL; // u32->u32
+constexpr uint64_t GET_VEHICLE_MOD_CATEGORY      = 0x40A1B1F0CA052032ULL; // u32->i32
+constexpr uint64_t IS_MOD_INSTALLED_ON_VEHICLE   = 0x2A3EF9B7C56C783AULL; // h,u32->b
+constexpr uint64_t PRELOAD_MOD_ITEM_ASSET        = 0x813BB26FB97959B2ULL; // u32->
+constexpr uint64_t ADD_MOD_ITEM_TO_VEHICLE       = 0xF8D9720AB9633C40ULL; // h,u32->
+constexpr uint64_t REMOVE_MOD_ITEM_FROM_VEHICLE  = 0xBAF45734DD937C4EULL; // h,u32->
+constexpr uint64_t GET_PURCHASABLE_PAINT_RGB     = 0xCC9674C536710C5CULL; // u32,i32*,i32*,i32*->b
+constexpr uint64_t GET_POSSIBLE_PRESETS_FOR_VEH  = 0xC16C62D9131B10A7ULL; // h,u64->
+constexpr uint64_t APPLY_VEHICLE_PRESET_BY_HASH  = 0x6641A3E95C5A9BCFULL; // h,u32->
+constexpr uint64_t SET_TYRE_PRESET               = 0x26C8AB6462ED073BULL; // h,i32->
+constexpr uint64_t SET_VEHICLE_TYRE_BULLETPROOF  = 0x066BB7701A1F08A3ULL; // h,i32,b->
+constexpr uint64_t SET_VEHICLE_WHEELS_CAN_BREAK  = 0xFD8A04887C6EC83BULL; // h,b->
+constexpr uint64_t SUPPRESS_NEONS_ON_VEHICLE     = 0x2D3301DFFC5A2B99ULL; // h,b->
+constexpr uint64_t RESET_VEHICLE_PLATE_TEXT      = 0x627BE048D91DF1C7ULL; // h->
+constexpr uint64_t IS_VEHICLE_EXTRA_TURNED_ON    = 0xDAE82BAE3137EEBDULL; // h,i32->b
+constexpr uint64_t LOWER_CONVERTIBLE_ROOF        = 0x2B04D92D74EB602DULL; // h,b->
+constexpr uint64_t RAISE_CONVERTIBLE_ROOF        = 0x7B979FB614C5499EULL; // h,b->
+constexpr uint64_t GET_CONVERTIBLE_ROOF_STATE    = 0xB0FD0B996326BA85ULL; // h->u32
+constexpr uint64_t REQUEST_VEH_HIGH_DETAIL       = 0x742DDCA87B47E108ULL; // h->
 } // namespace nat
 
 constexpr std::array<const char*, 3> kLightLabels{{"Auto", "Off", "Force On"}};
@@ -144,6 +172,140 @@ std::string part_label(int idx) {
     return buf;
 }
 
+// Safely extracts 32-bit hashes from any RAGE9 script array layout:
+//  - [cap, elem0, elem1, ...] (null-terminated)
+//  - [count, elem0, elem1, ...] (when native overwrites buf[0] with count)
+//  - [cap, count, elem0, elem1, ...] (2-cell header)
+//  - Indirect RAGE9 1.0.2.1 scrArray pointer written into buf[0]:
+//      +0x00: vtable/type ptr (>= 0x100000000), +0x08: count(lo32)/cap(hi32),
+//      +0x10: element stride (4 or 8), +0x20: tail header/sentinel, +0x28: packed elements[count]
+constexpr uint32_t kNullModSentinel = 0xC2AA4288U;
+
+std::vector<uint32_t> parse_rage_u32_array(const uint64_t* buf, size_t buf_qwords, size_t init_cap, const char* tag = nullptr) {
+    std::vector<uint32_t> out;
+    if (!buf || buf_qwords < 2) return out;
+    const uint64_t w0 = buf[0];
+    const uint64_t w1 = buf[1];
+    const uint64_t w2 = (buf_qwords >= 3) ? buf[2] : 0ULL;
+
+    if (w0 >= 0x10000000ULL && w0 <= 0x7FFFFFFFFFFFULL && w1 == 0) {
+        std::array<uint64_t, 8> hdr{};
+        if (nvi::core::seh_try_read_memory(reinterpret_cast<const void*>(w0), hdr.data(), sizeof(hdr))) {
+            if (tag) {
+                NVI_LOG_INFO("VehicleScan %s ptr 0x%llX -> [0x%llX, 0x%llX, 0x%llX, 0x%llX]",
+                             tag, w0, hdr[0], hdr[1], hdr[2], hdr[3]);
+            }
+            if (hdr[0] >= 0x100000000ULL) {
+                constexpr size_t kHdrBytes = 40U; // 0x28 proven RAGE9 scrArray header
+                const uint32_t cnt = static_cast<uint32_t>(hdr[1] & 0xFFFFFFFFULL);
+                const size_t stride = (hdr[2] == 8ULL) ? 8U : 4U;
+                if (cnt > 0 && cnt <= 2048U) {
+                    const size_t total_bytes = kHdrBytes + static_cast<size_t>(cnt) * stride;
+                    std::vector<uint8_t> raw(total_bytes, 0);
+                    if (nvi::core::seh_try_read_memory(reinterpret_cast<const void*>(w0), raw.data(), raw.size())) {
+                        out.reserve(cnt);
+                        for (uint32_t i = 0; i < cnt; ++i) {
+                            uint32_t v = 0;
+                            std::memcpy(&v, raw.data() + kHdrBytes + static_cast<size_t>(i) * stride, sizeof(v));
+                            if (v != 0 && v != kNullModSentinel) out.push_back(v);
+                        }
+                        if (tag && !out.empty()) {
+                            NVI_LOG_INFO("VehicleScan %s parsed %zu/%u elems (first=0x%08X)",
+                                         tag, out.size(), cnt, out[0]);
+                        }
+                    }
+                }
+                return out;
+            }
+            if (hdr[0] > 0 && hdr[0] <= 256 && hdr[1] != 0) {
+                const size_t cnt = static_cast<size_t>(hdr[0]);
+                std::vector<uint64_t> tmp(cnt + 1, 0ULL);
+                if (nvi::core::seh_try_read_memory(reinterpret_cast<const void*>(w0), tmp.data(), tmp.size() * sizeof(uint64_t))) {
+                    for (size_t i = 0; i < cnt; ++i) {
+                        const uint32_t v = static_cast<uint32_t>(tmp[1 + i] & 0xFFFFFFFFULL);
+                        if (v == 0) break;
+                        if (v != kNullModSentinel) out.push_back(v);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    size_t start = 1;
+    size_t limit = buf_qwords - 1;
+    if (w0 != init_cap) {
+        if (w0 == 0) return out;
+        start = 1;
+        limit = static_cast<size_t>(std::min<uint64_t>(w0, buf_qwords - 1));
+    } else if (w1 == 0) {
+        return out;
+    } else if (w1 <= init_cap && buf_qwords >= 3 && w2 > init_cap) {
+        start = 2;
+        limit = static_cast<size_t>(std::min<uint64_t>(w1, buf_qwords - 2));
+    }
+
+    out.reserve(limit);
+    for (size_t i = 0; i < limit && (start + i) < buf_qwords; ++i) {
+        const uint32_t v = static_cast<uint32_t>(buf[start + i] & 0xFFFFFFFFULL);
+        if (v == 0) break;
+        out.push_back(v);
+    }
+    return out;
+}
+
+bool match_slot_name(uint32_t candidate_hash, const char* base_name) {
+    if (!base_name || !*base_name || candidate_hash == 0) return false;
+    if (candidate_hash == hash::joaat32(base_name)) return true;
+
+    // Strip optional "MOD_" prefix and test common RAGE9 slot naming conventions
+    const char* raw = (std::strncmp(base_name, "MOD_", 4) == 0) ? (base_name + 4) : base_name;
+    const std::array<std::string, 8> candidates{{
+        std::string(raw),
+        "VMT_" + std::string(raw),
+        "SLOT_" + std::string(raw),
+        "CARMOD_" + std::string(raw),
+        "VEH_MOD_" + std::string(raw),
+        "MOD_KIT_" + std::string(raw),
+        "VEH_" + std::string(raw),
+        "CUSTOM_" + std::string(raw),
+    }};
+    for (const auto& c : candidates) {
+        if (candidate_hash == hash::joaat32(c)) return true;
+    }
+
+    auto any_of = [candidate_hash](std::initializer_list<const char*> names) {
+        for (const char* n : names) {
+            if (candidate_hash == hash::joaat32(n)) return true;
+        }
+        return false;
+    };
+
+    if (std::strcmp(raw, "SPOILER") == 0) return any_of({"spoilers", "wing", "rear_wing", "mod_wing"});
+    if (std::strcmp(raw, "BUMPER_F") == 0) return any_of({"mod_front_bumper", "front_bumper", "bumper_front", "frontbumper", "bumper_fr"});
+    if (std::strcmp(raw, "BUMPER_R") == 0) return any_of({"mod_rear_bumper", "rear_bumper", "bumper_rear", "rearbumper", "bumper_rr"});
+    if (std::strcmp(raw, "SKIRTS") == 0) return any_of({"skirt", "side_skirt", "side_skirts", "sideskirt", "sideskirts", "mod_skirt"});
+    if (std::strcmp(raw, "EXHAUST") == 0) return any_of({"exhausts", "muffler", "mufflers", "exhaust_tip"});
+    if (std::strcmp(raw, "GRILLE") == 0) return any_of({"grilles", "grill", "front_grille"});
+    if (std::strcmp(raw, "HOOD") == 0) return any_of({"bonnet", "hoods", "bonnets", "mod_bonnet"});
+    if (std::strcmp(raw, "FENDER") == 0) return any_of({"fenders", "front_fender", "rear_fender", "arch", "arches", "arch_cover"});
+    if (std::strcmp(raw, "ROOF") == 0) return any_of({"roofs", "roof_mod"});
+    if (std::strcmp(raw, "ROLLCAGE") == 0) return any_of({"roll_cage", "cage", "chassis", "interior_cage"});
+    if (std::strcmp(raw, "LIVERY") == 0) return any_of({"liveries", "decal", "decals", "wrap", "livery_1"});
+    if (std::strcmp(raw, "ENGINE") == 0) return any_of({"engine_tune", "engine_upgrade", "ems_upgrade", "engine_mod"});
+    if (std::strcmp(raw, "BRAKES") == 0) return any_of({"brake", "brake_upgrade", "brakes_upgrade"});
+    if (std::strcmp(raw, "TRANSMISSION") == 0) return any_of({"gearbox", "transmission_upgrade"});
+    if (std::strcmp(raw, "SUSPENSION") == 0) return any_of({"suspension_upgrade", "ride_height"});
+    if (std::strcmp(raw, "ARMOR") == 0) return any_of({"armour", "armor_upgrade", "armour_upgrade"});
+    if (std::strcmp(raw, "TURBO") == 0) return any_of({"turbo_upgrade", "forced_induction", "supercharger"});
+    if (std::strcmp(raw, "NITROUS") == 0) return any_of({"nitro", "nos", "nitro_kit"});
+    if (std::strcmp(raw, "WINDOW_TINT") == 0) return any_of({"window_tint", "tint", "windows", "glass_tint"});
+    if (std::strcmp(raw, "NEON") == 0) return any_of({"neons", "underglow", "neon_kit"});
+    if (std::strcmp(raw, "XENON") == 0) return any_of({"headlights", "xenons", "lights", "headlight_colour"});
+    if (std::strcmp(raw, "HORNS") == 0) return any_of({"horn", "horns"});
+    return false;
+}
+
 } // namespace
 
 void VehicleOptionsModule::init(
@@ -211,13 +373,27 @@ void VehicleOptionsModule::init(
         FeatureKind::Action, FeatureFlag::None, 0.f, 1.f, 1.f, "", {}, {},
         [this](uint64_t) { request_high_detail_model(); }, {}, ""});
 
+    reg_->register_item({"vopt.customs.next_preset", "vopt_customs", "vopt.customs.next_preset", "vopt.customs.next_preset_desc",
+        FeatureKind::Action, FeatureFlag::None, 0.f, 1.f, 1.f, "", {}, {},
+        [this](uint64_t) { cycle_vehicle_preset(1); },
+        [this]() {
+            if (preset_hashes_.empty()) return std::string("None");
+            char b[24]{};
+            std::snprintf(b, sizeof(b), "%d / %zu", preset_idx_ + 1, preset_hashes_.size());
+            return std::string(b);
+        }, ""});
+
+    reg_->register_item({"vopt.customs.prev_preset", "vopt_customs", "vopt.customs.prev_preset", "vopt.customs.prev_preset_desc",
+        FeatureKind::Action, FeatureFlag::None, 0.f, 1.f, 1.f, "", {}, {},
+        [this](uint64_t) { cycle_vehicle_preset(-1); }, {}, ""});
+
     // 1) Performance Mods
     reg_->register_item({"vopt.customs.engine", "vopt_customs_perf", "vopt.customs.engine", "vopt.customs.engine_desc",
         FeatureKind::EnumCycle, FeatureFlag::None, 0.f, 4.f, 1.f, "",
         [this]() { return static_cast<float>(engine_stage_); },
         [this](float v) {
             engine_stage_ = wrap_idx(v, static_cast<int>(kEngineLabels.size()));
-            apply_mod_slot_or_perf(hash::joaat32("MOD_ENGINE"), engine_stage_);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_ENGINE"), "MOD_ENGINE", engine_stage_);
         },
         {}, [this]() { return std::string(kEngineLabels[static_cast<size_t>(engine_stage_)]); }, ""});
 
@@ -226,7 +402,7 @@ void VehicleOptionsModule::init(
         [this]() { return static_cast<float>(brakes_stage_); },
         [this](float v) {
             brakes_stage_ = wrap_idx(v, static_cast<int>(kTier4Labels.size()));
-            apply_mod_slot_or_perf(hash::joaat32("MOD_BRAKES"), brakes_stage_);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_BRAKES"), "MOD_BRAKES", brakes_stage_);
         },
         {}, [this]() { return std::string(kTier4Labels[static_cast<size_t>(brakes_stage_)]); }, ""});
 
@@ -235,7 +411,7 @@ void VehicleOptionsModule::init(
         [this]() { return static_cast<float>(transmission_stage_); },
         [this](float v) {
             transmission_stage_ = wrap_idx(v, static_cast<int>(kTier4Labels.size()));
-            apply_mod_slot_or_perf(hash::joaat32("MOD_TRANSMISSION"), transmission_stage_);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_TRANSMISSION"), "MOD_TRANSMISSION", transmission_stage_);
         },
         {}, [this]() { return std::string(kTier4Labels[static_cast<size_t>(transmission_stage_)]); }, ""});
 
@@ -244,7 +420,7 @@ void VehicleOptionsModule::init(
         [this]() { return static_cast<float>(suspension_stage_); },
         [this](float v) {
             suspension_stage_ = wrap_idx(v, static_cast<int>(kSuspLabels.size()));
-            apply_mod_slot_or_perf(hash::joaat32("MOD_SUSPENSION"), suspension_stage_);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_SUSPENSION"), "MOD_SUSPENSION", suspension_stage_);
         },
         {}, [this]() { return std::string(kSuspLabels[static_cast<size_t>(suspension_stage_)]); }, ""});
 
@@ -253,7 +429,7 @@ void VehicleOptionsModule::init(
         [this]() { return static_cast<float>(armor_stage_); },
         [this](float v) {
             armor_stage_ = wrap_idx(v, static_cast<int>(kArmorLabels.size()));
-            apply_mod_slot_or_perf(hash::joaat32("MOD_ARMOR"), armor_stage_);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_ARMOR"), "MOD_ARMOR", armor_stage_);
         },
         {}, [this]() { return std::string(kArmorLabels[static_cast<size_t>(armor_stage_)]); }, ""});
 
@@ -262,7 +438,7 @@ void VehicleOptionsModule::init(
         [this]() { return turbo_enabled_ ? 1.f : 0.f; },
         [this](float v) {
             turbo_enabled_ = v > 0.5f;
-            apply_mod_slot_or_perf(hash::joaat32("MOD_TURBO"), turbo_enabled_ ? 1 : 0);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_TURBO"), "MOD_TURBO", turbo_enabled_ ? 1 : 0);
         }, {}, {}, ""});
 
     reg_->register_item({"vopt.customs.nitro_install", "vopt_customs_perf", "vopt.customs.nitro_install", "vopt.customs.nitro_install_desc",
@@ -270,7 +446,7 @@ void VehicleOptionsModule::init(
         [this]() { return nitro_installed_ ? 1.f : 0.f; },
         [this](float v) {
             nitro_installed_ = v > 0.5f;
-            apply_mod_slot_or_perf(hash::joaat32("MOD_NITROUS"), nitro_installed_ ? 1 : 0);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_NITROUS"), "MOD_NITROUS", nitro_installed_ ? 1 : 0);
             if (nitro_installed_) refill_nitrous();
         }, {}, {}, ""});
 
@@ -281,7 +457,7 @@ void VehicleOptionsModule::init(
             nitro_unlimited_ = v > 0.5f;
             if (nitro_unlimited_ && !nitro_installed_) {
                 nitro_installed_ = true;
-                apply_mod_slot_or_perf(hash::joaat32("MOD_NITROUS"), 1);
+                apply_mod_slot_or_perf(hash::joaat32("MOD_NITROUS"), "MOD_NITROUS", 1);
             }
         }, {}, {}, ""});
 
@@ -297,18 +473,37 @@ void VehicleOptionsModule::init(
             refill_nitrous();
         }, {}, {}, ""});
 
-    // 2) Aero & Bodywork (11 individual part selectors)
+    // 2) Aero & Bodywork (11 individual part selectors, adaptive range after scan)
     for (size_t i = 0; i < kBodySlots.size(); ++i) {
         const auto& bs = kBodySlots[i];
+        const uint32_t slot_h = hash::joaat32(bs.slot_name);
         reg_->register_item({bs.id, "vopt_customs_body", bs.key, "vopt.customs.body_part_desc",
-            FeatureKind::EnumCycle, FeatureFlag::None, 0.f, 12.f, 1.f, "",
+            FeatureKind::EnumCycle, FeatureFlag::None, 0.f, 4096.f, 1.f, "",
             [this, i]() { return static_cast<float>(body_parts_[i]); },
-            [this, i, slot = hash::joaat32(bs.slot_name)](float v) {
-                body_parts_[i] = wrap_idx(v, 13);
-                apply_mod_slot_or_perf(slot, body_parts_[i]);
+            [this, i, slot_h, alias = bs.slot_name](float v) {
+                const auto* ds = find_discovered_slot(slot_h, alias);
+                const int n_choices = (ds && !ds->item_hashes.empty())
+                                    ? static_cast<int>(ds->item_hashes.size()) + 1
+                                    : 13;
+                body_parts_[i] = wrap_idx(v, n_choices);
+                apply_mod_slot_or_perf(slot_h, alias, body_parts_[i]);
             },
             {},
-            [this, i]() { return part_label(body_parts_[i]); },
+            [this, i, slot_h, alias = bs.slot_name]() -> std::string {
+                const auto* ds = find_discovered_slot(slot_h, alias);
+                if (last_scanned_veh_.valid() && !ds) {
+                    return "N/A";
+                }
+                if (body_parts_[i] <= 0) {
+                    return (ds && ds->orig_item_hash != 0) ? "Original" : "Stock";
+                }
+                if (ds && !ds->item_hashes.empty()) {
+                    char buf[32]{};
+                    std::snprintf(buf, sizeof(buf), "Part %d / %zu", body_parts_[i], ds->item_hashes.size());
+                    return buf;
+                }
+                return part_label(body_parts_[i]);
+            },
             ""});
     }
 
@@ -398,8 +593,15 @@ void VehicleOptionsModule::init(
                 if (!veh.valid()) return;
                 rage::NativeCallContext c{};
                 c.push_handle(veh);
-                c.push_bool(bulletproof_tyres_);
-                inv_->invoke_guarded(nat::SET_VEHICLE_TYRE_BULLETPROOF, c);
+                c.push_bool(!bulletproof_tyres_);
+                inv_->invoke_guarded(nat::SET_TYRES_CAN_BURST, c);
+                for (int32_t w = 0; w < 8; ++w) {
+                    rage::NativeCallContext wc{};
+                    wc.push_handle(veh);
+                    wc.push_i32(w);
+                    wc.push_bool(bulletproof_tyres_);
+                    inv_->invoke_guarded(nat::SET_VEHICLE_TYRE_BULLETPROOF, wc);
+                }
             });
         }, {}, {}, ""});
 
@@ -424,7 +626,7 @@ void VehicleOptionsModule::init(
         [this]() { return static_cast<float>(window_tint_idx_); },
         [this](float v) {
             window_tint_idx_ = wrap_idx(v, static_cast<int>(kTintLabels.size()));
-            apply_mod_slot_or_perf(hash::joaat32("MOD_WINDOW_TINT"), window_tint_idx_);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_WINDOW_TINT"), "MOD_WINDOW_TINT", window_tint_idx_);
         },
         {}, [this]() { return std::string(kTintLabels[static_cast<size_t>(window_tint_idx_)]); }, ""});
 
@@ -441,8 +643,12 @@ void VehicleOptionsModule::init(
                 c.push_handle(veh);
                 c.push_bool(!neon_enabled_);
                 inv_->invoke_guarded(nat::SUPPRESS_NEONS_ON_VEHICLE, c);
+                if (neon_enabled_ && last_scanned_veh_.lo == veh.lo &&
+                    !find_discovered_slot(hash::joaat32("MOD_NEON"), "MOD_NEON") && ui_) {
+                    ui_->push_toast(i18n::tr("vopt.customs.neon"), "No underglow mod slot on this vehicle", render::ToastSeverity::Info);
+                }
             });
-            apply_mod_slot_or_perf(hash::joaat32("MOD_NEON"), neon_enabled_ ? (neon_color_idx_ + 1) : 0);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_NEON"), "MOD_NEON", neon_enabled_ ? (neon_color_idx_ + 1) : 0);
         }, {}, {}, ""});
 
     reg_->register_item({"vopt.customs.neon_color", "vopt_customs_wheels", "vopt.customs.neon_color", "vopt.customs.neon_color_desc",
@@ -450,7 +656,7 @@ void VehicleOptionsModule::init(
         [this]() { return static_cast<float>(neon_color_idx_); },
         [this](float v) {
             neon_color_idx_ = wrap_idx(v, static_cast<int>(kNeonLabels.size()));
-            if (neon_enabled_) apply_mod_slot_or_perf(hash::joaat32("MOD_NEON"), neon_color_idx_ + 1);
+            if (neon_enabled_) apply_mod_slot_or_perf(hash::joaat32("MOD_NEON"), "MOD_NEON", neon_color_idx_ + 1);
         },
         {}, [this]() { return std::string(kNeonLabels[static_cast<size_t>(neon_color_idx_)]); }, ""});
 
@@ -459,7 +665,7 @@ void VehicleOptionsModule::init(
         [this]() { return static_cast<float>(xenon_mode_); },
         [this](float v) {
             xenon_mode_ = wrap_idx(v, static_cast<int>(kXenonLabels.size()));
-            apply_mod_slot_or_perf(hash::joaat32("MOD_XENON"), xenon_mode_);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_XENON"), "MOD_XENON", xenon_mode_);
         },
         {}, [this]() { return std::string(kXenonLabels[static_cast<size_t>(xenon_mode_)]); }, ""});
 
@@ -468,7 +674,7 @@ void VehicleOptionsModule::init(
         [this]() { return static_cast<float>(horn_mode_); },
         [this](float v) {
             horn_mode_ = wrap_idx(v, static_cast<int>(kHornLabels.size()));
-            apply_mod_slot_or_perf(hash::joaat32("MOD_HORNS"), horn_mode_);
+            apply_mod_slot_or_perf(hash::joaat32("MOD_HORNS"), "MOD_HORNS", horn_mode_);
         },
         {}, [this]() { return std::string(kHornLabels[static_cast<size_t>(horn_mode_)]); }, ""});
 
@@ -494,7 +700,8 @@ void VehicleOptionsModule::init(
             [this, i]() { return extras_[i] ? 1.f : 0.f; },
             [this, i](float v) {
                 extras_[i] = v > 0.5f;
-                apply_mod_slot_or_perf(hash::joaat32(("MOD_EXTRA_" + std::to_string(i + 1)).c_str()), extras_[i] ? 1 : 0);
+                const std::string slot_nm = "MOD_EXTRA_" + std::to_string(i + 1);
+                apply_mod_slot_or_perf(hash::joaat32(slot_nm), slot_nm.c_str(), extras_[i] ? 1 : 0);
             }, {}, {}, ""});
     }
 
@@ -551,6 +758,14 @@ void VehicleOptionsModule::init(
     reg_->register_item({"vopt.flip", "veh_options", "vopt.flip", "vopt.flip_desc",
         FeatureKind::Action, FeatureFlag::None, 0.f, 1.f, 1.f, "", {}, {},
         [this](uint64_t) { flip_current_vehicle(); }, {}, ""});
+
+    reg_->register_item({"vopt.remove_tracker", "veh_options", "vopt.remove_tracker", "vopt.remove_tracker_desc",
+        FeatureKind::Action, FeatureFlag::None, 0.f, 1.f, 1.f, "", {}, {},
+        [this](uint64_t) { remove_tracker(); }, {}, ""});
+
+    reg_->register_item({"vopt.claim_ownership", "veh_options", "vopt.claim_ownership", "vopt.claim_ownership_desc",
+        FeatureKind::Action, FeatureFlag::None, 0.f, 1.f, 1.f, "", {}, {},
+        [this](uint64_t) { claim_ownership(); }, {}, ""});
 
     reg_->register_item({"vopt.god_mode", "veh_options", "vopt.god_mode", "vopt.god_mode_desc",
         FeatureKind::Toggle, FeatureFlag::Persistable, 0.f, 1.f, 1.f, "",
@@ -790,6 +1005,169 @@ void VehicleOptionsModule::flip_current_vehicle() {
     });
 }
 
+int VehicleOptionsModule::strip_tracker_only(rage::NativeInvoker* inv, rage::EntityHandle veh) noexcept {
+    if (!inv || !veh.valid()) return 0;
+
+    {
+        rage::NativeCallContext al{};
+        al.push_handle(veh);
+        al.push_bool(false);
+        inv->invoke_guarded(nat::SET_VEHICLE_ALARM, al);
+    }
+    {
+        rage::NativeCallContext mk{};
+        mk.push_handle(veh);
+        mk.push_i32(0);
+        inv->invoke_guarded(nat::SET_VEHICLE_MOD_KIT, mk);
+    }
+
+    const std::array<uint32_t, 5> tracker_slots{{
+        hash::joaat32("tracker"),
+        hash::joaat32("MOD_TRACKER"),
+        hash::joaat32("SLOT_TRACKER"),
+        hash::joaat32("ANTI_THEFT"),
+        hash::joaat32("TRACKING_DEVICE"),
+    }};
+
+    const std::array<uint32_t, 5> known_tracker_items{{
+        hash::joaat32("integrated_tracker"),
+        hash::joaat32("advanced_tracker"),
+        hash::joaat32("military_tracker"),
+        hash::joaat32("tracker"),
+        hash::joaat32("anti_theft_tracker"),
+    }};
+
+    int removed = 0;
+    auto remove_item = [&](uint32_t item_hash) {
+        if (item_hash == 0) return;
+        rage::NativeCallContext rm{};
+        rm.push_handle(veh);
+        rm.push_u32(item_hash);
+        inv->invoke_guarded(nat::REMOVE_MOD_ITEM_FROM_VEHICLE, rm);
+        ++removed;
+    };
+
+    for (uint32_t slot_hash : tracker_slots) {
+        rage::NativeCallContext cur{};
+        cur.push_handle(veh);
+        cur.push_u32(slot_hash);
+        if (inv->invoke_guarded(nat::GET_CURRENT_MOD_ITEM_IN_SLOT, cur)) {
+            const uint32_t cur_item = cur.result_u32();
+            if (cur_item != 0) remove_item(cur_item);
+        }
+    }
+    for (uint32_t item_hash : known_tracker_items) {
+        rage::NativeCallContext chk{};
+        chk.push_handle(veh);
+        chk.push_u32(item_hash);
+        const bool present = inv->invoke_guarded(nat::IS_MOD_INSTALLED_ON_VEHICLE, chk) && chk.result_bool();
+        if (present || removed == 0) {
+            rage::NativeCallContext rm{};
+            rm.push_handle(veh);
+            rm.push_u32(item_hash);
+            inv->invoke_guarded(nat::REMOVE_MOD_ITEM_FROM_VEHICLE, rm);
+            if (present) ++removed;
+        }
+    }
+
+    NVI_LOG_INFO("VehicleTracker: stripped %d tracker item(s) veh=0x%llX",
+                 removed, static_cast<unsigned long long>(veh.lo));
+    return removed;
+}
+
+void VehicleOptionsModule::claim_vehicle_ownership(
+    rage::NativeInvoker* inv,
+    rage::EntityHandle veh,
+    rage::EntityHandle ped,
+    bool unlock_doors) noexcept {
+    if (!inv || !veh.valid()) return;
+
+    auto set_veh_bool = [&](uint64_t h, bool val) {
+        rage::NativeCallContext c{};
+        c.push_handle(veh);
+        c.push_bool(val);
+        inv->invoke_guarded(h, c);
+    };
+
+    if (unlock_doors) {
+        rage::NativeCallContext l1{};
+        l1.push_handle(veh);
+        l1.push_i32(1);
+        inv->invoke_guarded(nat::SET_VEHICLE_DOORS_LOCKED, l1);
+
+        set_veh_bool(nat::SET_VEHICLE_LOCKED_ALL, false);
+        if (ped.valid()) {
+            rage::NativeCallContext l2{};
+            l2.push_handle(veh);
+            l2.push_handle(ped);
+            l2.push_bool(false);
+            inv->invoke_guarded(nat::SET_VEHICLE_LOCKED_PED, l2);
+        }
+        set_veh_bool(nat::SET_VEHICLE_NEEDS_HOTWIRE, false);
+        set_veh_bool(nat::SET_VEHICLE_NEEDS_KEYS, false);
+        set_veh_bool(nat::SET_VEHICLE_NEVER_UNLOCKS, false);
+    }
+
+    set_veh_bool(nat::SET_VEHICLE_IS_STOLEN, false);
+    set_veh_bool(nat::SET_VEHICLE_OWNED_PLAYER, true);
+    set_veh_bool(nat::SET_VEHICLE_CONSIDERED, true);
+    set_veh_bool(nat::SET_VEHICLE_NO_STEAL_AMB, true);
+    set_veh_bool(nat::SET_VEHICLE_WANTED_INF, false);
+    {
+        rage::NativeCallContext cl{};
+        cl.push_handle(veh);
+        inv->invoke_guarded(nat::CLEAR_VEH_ACCESS_FLAGS, cl);
+    }
+
+    bool still_stolen = false;
+    {
+        rage::NativeCallContext st{};
+        st.push_handle(veh);
+        if (inv->invoke_guarded(nat::IS_VEHICLE_STOLEN, st)) still_stolen = st.result_bool();
+    }
+    NVI_LOG_INFO("VehicleOwnership: claimed veh=0x%llX stolen=%d",
+                 static_cast<unsigned long long>(veh.lo), still_stolen ? 1 : 0);
+}
+
+int VehicleOptionsModule::strip_tracker_and_claim(
+    rage::NativeInvoker* inv,
+    rage::EntityHandle veh,
+    rage::EntityHandle ped,
+    bool unlock_doors) noexcept {
+    if (!inv || !veh.valid()) return 0;
+    claim_vehicle_ownership(inv, veh, ped, unlock_doors);
+    return strip_tracker_only(inv, veh);
+}
+
+void VehicleOptionsModule::remove_tracker() {
+    if (!fibers_ || (online_ && online_->is_blocked())) return;
+    fibers_->spawn_job("veh_remove_tracker", [this]() {
+        const auto veh = current_vehicle();
+        if (!veh.valid()) return;
+        const int removed = strip_tracker_only(inv_, veh);
+        if (ui_) {
+            char msg[96]{};
+            std::snprintf(msg, sizeof(msg), "Removed %d tracker item(s)", removed);
+            ui_->push_toast(i18n::tr("vopt.remove_tracker"), msg, render::ToastSeverity::Success);
+        }
+    });
+}
+
+void VehicleOptionsModule::claim_ownership() {
+    if (!fibers_ || (online_ && online_->is_blocked())) return;
+    fibers_->spawn_job("veh_claim_ownership", [this]() {
+        const auto veh = current_vehicle();
+        if (!veh.valid()) return;
+        rage::NativeCallContext pc{};
+        rage::EntityHandle ped{};
+        if (inv_->invoke_guarded(nat::PLAYER_PED_ID, pc)) ped = pc.result_handle();
+        claim_vehicle_ownership(inv_, veh, ped, true);
+        if (ui_) {
+            ui_->push_toast(i18n::tr("vopt.claim_ownership"), "Vehicle marked owned & unlocked", render::ToastSeverity::Success);
+        }
+    });
+}
+
 void VehicleOptionsModule::toggle_door(int32_t door_idx) {
     if (!fibers_ || door_idx < 0 || door_idx >= 6 || (online_ && online_->is_blocked())) return;
     door_open_[door_idx] = !door_open_[door_idx];
@@ -824,27 +1202,69 @@ void VehicleOptionsModule::shut_all_doors() {
     });
 }
 
-void VehicleOptionsModule::apply_mod_slot_or_perf(uint32_t logical_slot, int level_idx) {
+const DiscoveredModSlot* VehicleOptionsModule::find_discovered_slot(
+    uint32_t logical_slot, const char* slot_alias_base) const noexcept {
+    for (const auto& sl : discovered_slots_) {
+        if (sl.slot_hash == logical_slot ||
+            (slot_alias_base && *slot_alias_base && match_slot_name(sl.slot_hash, slot_alias_base))) {
+            return &sl;
+        }
+    }
+    return nullptr;
+}
+
+void VehicleOptionsModule::apply_mod_slot_or_perf(uint32_t logical_slot, const char* slot_alias_base, int level_idx) {
+    if (logical_slot == hash::joaat32("MOD_ENGINE")) {
+        power_mult_ = std::max(1.0f, 1.0f + static_cast<float>(level_idx) * 0.15f);
+        dirty_power_ = true;
+    } else if (logical_slot == hash::joaat32("MOD_TRANSMISSION")) {
+        top_speed_pct_ = static_cast<float>(level_idx) * 10.0f;
+        dirty_top_speed_ = true;
+    }
+
     if (!fibers_ || (online_ && online_->is_blocked())) return;
-    fibers_->spawn_job("veh_apply_mod", [this, logical_slot, level_idx]() {
+    const std::string alias_copy = slot_alias_base ? slot_alias_base : "";
+    fibers_->spawn_job("veh_apply_mod", [this, logical_slot, alias_copy, level_idx]() {
         const auto veh = current_vehicle();
         if (!veh.valid()) return;
+
+        if (last_scanned_veh_.lo != veh.lo) {
+            scan_vehicle_sync(veh, false);
+        }
+
         rage::NativeCallContext mk{};
         mk.push_handle(veh);
         mk.push_i32(0);
         inv_->invoke_guarded(nat::SET_VEHICLE_MOD_KIT, mk);
 
-        // Apply discovered RAGE9 slot item if matched, else apply synthetic mod item or performance mapping
         for (auto& sl : discovered_slots_) {
-            if (sl.slot_hash == logical_slot && !sl.item_hashes.empty()) {
+            const bool matched = (sl.slot_hash == logical_slot) ||
+                                 (!alias_copy.empty() && match_slot_name(sl.slot_hash, alias_copy.c_str()));
+            if (matched && !sl.item_hashes.empty()) {
+                const int prev = sl.selected_index;
+                if (prev >= 0 && static_cast<size_t>(prev) < sl.item_hashes.size()) {
+                    rage::NativeCallContext rm{};
+                    rm.push_handle(veh);
+                    rm.push_u32(sl.item_hashes[static_cast<size_t>(prev)]);
+                    inv_->invoke_guarded(nat::REMOVE_MOD_ITEM_FROM_VEHICLE, rm);
+                }
                 if (level_idx <= 0) {
-                    const int prev = sl.selected_index;
                     sl.selected_index = -1;
-                    if (prev >= 0 && static_cast<size_t>(prev) < sl.item_hashes.size()) {
-                        rage::NativeCallContext rm{};
-                        rm.push_handle(veh);
-                        rm.push_u32(sl.item_hashes[static_cast<size_t>(prev)]);
-                        inv_->invoke_guarded(nat::REMOVE_MOD_ITEM_FROM_VEHICLE, rm);
+                    // Re-equip factory original item (e.g. Police car livery) when returning to 0/Original
+                    if (sl.orig_item_hash != 0) {
+                        rage::NativeCallContext pre{};
+                        pre.push_u32(sl.orig_item_hash);
+                        inv_->invoke_guarded(nat::PRELOAD_MOD_ITEM_ASSET, pre);
+                        rage::NativeCallContext add{};
+                        add.push_handle(veh);
+                        add.push_u32(sl.orig_item_hash);
+                        inv_->invoke_guarded(nat::ADD_MOD_ITEM_TO_VEHICLE, add);
+                        for (size_t j = 0; j < sl.item_hashes.size(); ++j) {
+                            if (sl.item_hashes[j] == sl.orig_item_hash) {
+                                sl.selected_index = static_cast<int>(j);
+                                break;
+                            }
+                        }
                     }
                 } else {
                     const int target = std::clamp(level_idx - 1, 0, static_cast<int>(sl.item_hashes.size()) - 1);
@@ -859,117 +1279,355 @@ void VehicleOptionsModule::apply_mod_slot_or_perf(uint32_t logical_slot, int lev
                     add.push_u32(item_hash);
                     inv_->invoke_guarded(nat::ADD_MOD_ITEM_TO_VEHICLE, add);
                 }
+                NVI_LOG_INFO("VehicleCustoms: slot=0x%08X (%s) -> level=%d",
+                             sl.slot_hash, alias_copy.c_str(), level_idx);
                 return;
             }
         }
 
-        // Also update cheat power / top speed scalars when tuning engine or transmission in case native slot is N/A on build
-        if (logical_slot == hash::joaat32("MOD_ENGINE")) {
-            power_mult_ = std::max(power_mult_, 1.0f + static_cast<float>(level_idx) * 0.15f);
-            dirty_power_ = true;
-        } else if (logical_slot == hash::joaat32("MOD_TRANSMISSION")) {
-            top_speed_pct_ = std::max(top_speed_pct_, static_cast<float>(level_idx) * 10.0f);
-            dirty_top_speed_ = true;
+        if (!alias_copy.empty() &&
+            logical_slot != hash::joaat32("MOD_ENGINE") &&
+            logical_slot != hash::joaat32("MOD_TRANSMISSION")) {
+            NVI_LOG_INFO("VehicleCustoms: no exact slot hash match for %s (0x%08X) across %zu slots",
+                         alias_copy.c_str(), logical_slot, discovered_slots_.size());
+            if (ui_ && !discovered_slots_.empty()) {
+                char msg[96]{};
+                std::snprintf(msg, sizeof(msg), "Use Slot Browser (%zu slots)", discovered_slots_.size());
+                ui_->push_toast(i18n::tr("vopt.customs_sub"), msg, render::ToastSeverity::Info);
+            }
         }
     });
 }
 
-void VehicleOptionsModule::scan_current_vehicle_slots() {
-    auto run_scan = [this]() {
-        discovered_slots_.clear();
-        const auto veh = current_vehicle();
-        if (!veh.valid() && (!inv_ || inv_->backend() != rage::InvokeBackend::MockPreview)) {
-            if (ui_) ui_->push_toast(i18n::tr("vopt.customs_sub"), "No active vehicle", render::ToastSeverity::Warn);
-            return;
+void VehicleOptionsModule::scan_vehicle_sync(rage::EntityHandle veh, bool show_toast) {
+    discovered_slots_.clear();
+    preset_hashes_.clear();
+    preset_idx_ = -1;
+    last_scanned_veh_ = veh;
+    auto_scan_requested_veh_ = veh;
+
+    if (!veh.valid() && (!inv_ || inv_->backend() != rage::InvokeBackend::MockPreview)) {
+        if (show_toast && ui_) ui_->push_toast(i18n::tr("vopt.customs_sub"), "No active vehicle", render::ToastSeverity::Warn);
+        return;
+    }
+    if (!inv_) return;
+
+    rage::NativeCallContext mk{};
+    mk.push_handle(veh);
+    mk.push_i32(0);
+    inv_->invoke_guarded(nat::SET_VEHICLE_MOD_KIT, mk);
+
+    uint32_t model_hash = 0;
+    {
+        rage::NativeCallContext mc{};
+        mc.push_handle(veh);
+        if (inv_->invoke_guarded(nat::GET_ENTITY_MODEL, mc)) {
+            model_hash = mc.result_u32();
         }
-        last_scanned_veh_ = veh;
+    }
 
-        if (inv_ && inv_->backend() == rage::InvokeBackend::MockPreview) {
-            struct MockSlotDef { const char* name; uint32_t hash; int items; };
-            constexpr MockSlotDef kMockSlots[] = {
-                {"Engine",        0x11000001u, 4},
-                {"Brakes",        0x11000002u, 3},
-                {"Transmission",  0x11000003u, 3},
-                {"Suspension",    0x11000004u, 4},
-                {"Spoiler",       0x11000005u, 6},
-                {"Front Bumper",  0x11000006u, 5},
-                {"Rear Bumper",   0x11000007u, 5},
-                {"Exhaust",       0x11000008u, 4},
-                {"Primary Paint", 0x11000009u, 16},
-            };
-            for (const auto& ms : kMockSlots) {
-                DiscoveredModSlot sl;
-                sl.slot_hash = ms.hash;
-                sl.label = ms.name;
-                for (int k = 1; k <= ms.items; ++k) {
-                    sl.item_hashes.push_back(ms.hash + static_cast<uint32_t>(k * 100));
-                }
-                discovered_slots_.push_back(std::move(sl));
-            }
-            if (ui_) ui_->push_toast(i18n::tr("vopt.customs_sub"), "Scanned " + std::to_string(discovered_slots_.size()) + " slots", render::ToastSeverity::Success);
-            return;
+    // Heap buffers (2048 qwords = 16 KiB) zero-initialized (buf[0] = 0).
+    // Passing non-zero sentinel buf[0] faults 0xC0000005 inside RAGE9 1.0.2.1 Any* natives.
+    constexpr size_t kHeapBufQwords = 2048;
+
+    // Query native presets (with buf[0] = 0)
+    {
+        std::vector<uint64_t> presets_buf(kHeapBufQwords, 0);
+        rage::NativeCallContext pr{};
+        pr.push_handle(veh);
+        pr.push_u64(reinterpret_cast<uint64_t>(presets_buf.data()));
+        if (inv_->invoke_guarded(nat::GET_POSSIBLE_PRESETS_FOR_VEH, pr)) {
+            NVI_LOG_INFO("VehicleScan raw presets(cap=0): w=[0x%llX, 0x%llX, 0x%llX, 0x%llX]",
+                         presets_buf[0], presets_buf[1], presets_buf[2], presets_buf[3]);
+            preset_hashes_ = parse_rage_u32_array(presets_buf.data(), presets_buf.size(), 0, "presets");
         }
+    }
 
-        if (!veh.valid() || !inv_) return;
-        rage::NativeCallContext mk{};
-        mk.push_handle(veh);
-        mk.push_i32(0);
-        inv_->invoke_guarded(nat::SET_VEHICLE_MOD_KIT, mk);
+    // Query currently equipped mod items on vehicle
+    std::vector<uint32_t> equipped_items;
+    {
+        std::vector<uint64_t> eq_buf(kHeapBufQwords, 0);
+        rage::NativeCallContext eq{};
+        eq.push_handle(veh);
+        eq.push_u64(reinterpret_cast<uint64_t>(eq_buf.data()));
+        if (inv_->invoke_guarded(nat::GET_MOD_ITEMS_ON_VEHICLE, eq)) {
+            equipped_items = parse_rage_u32_array(eq_buf.data(), eq_buf.size(), 0, "equipped");
+        }
+    }
 
-        // RAGE9 script array buffer [count, cap, items...] (64-bit aligned)
-        uint64_t slots_buf[66]{};
-        slots_buf[0] = 64;
+    // 1. Discover slots via _GET_MOD_SLOTS_FOR_VEHICLE
+    std::vector<uint32_t> slot_hashes;
+    {
+        std::vector<uint64_t> slots_buf(kHeapBufQwords, 0);
         rage::NativeCallContext sc{};
         sc.push_handle(veh);
-        sc.push_u64(reinterpret_cast<uint64_t>(slots_buf));
+        sc.push_u64(reinterpret_cast<uint64_t>(slots_buf.data()));
         if (inv_->invoke_guarded(nat::GET_MOD_SLOTS_FOR_VEHICLE, sc)) {
-            const uint32_t count = static_cast<uint32_t>(std::min<uint64_t>(slots_buf[1], 64));
-            for (uint32_t i = 0; i < count; ++i) {
-                const uint32_t slot_hash = static_cast<uint32_t>(slots_buf[2 + i] & 0xFFFFFFFFULL);
-                if (slot_hash == 0) continue;
-                DiscoveredModSlot sl;
-                sl.slot_hash = slot_hash;
-                char lbl[32]{};
-                std::snprintf(lbl, sizeof(lbl), "Slot 0x%08X", slot_hash);
-                sl.label = lbl;
+            NVI_LOG_INFO("VehicleScan raw slots(cap=0): w=[0x%llX, 0x%llX, 0x%llX, 0x%llX]",
+                         slots_buf[0], slots_buf[1], slots_buf[2], slots_buf[3]);
+            slot_hashes = parse_rage_u32_array(slots_buf.data(), slots_buf.size(), 0, "slots");
+        }
+    }
 
-                uint64_t items_buf[66]{};
-                items_buf[0] = 64;
-                rage::NativeCallContext ic{};
-                ic.push_handle(veh);
-                ic.push_u32(slot_hash);
-                ic.push_u64(reinterpret_cast<uint64_t>(items_buf));
-                ic.push_u64(0);
-                if (inv_->invoke_guarded(nat::GET_MOD_ITEMS_FOR_SLOT, ic)) {
-                    const uint32_t icnt = static_cast<uint32_t>(std::min<uint64_t>(items_buf[1], 64));
-                    for (uint32_t j = 0; j < icnt; ++j) {
-                        sl.item_hashes.push_back(static_cast<uint32_t>(items_buf[2 + j] & 0xFFFFFFFFULL));
-                    }
-                }
-                if (!sl.item_hashes.empty()) {
-                    rage::NativeCallContext cur{};
-                    cur.push_handle(veh);
-                    cur.push_u32(slot_hash);
-                    if (inv_->invoke_guarded(nat::GET_CURRENT_MOD_ITEM_IN_SLOT, cur)) {
-                        const uint32_t cur_item = cur.result_u32();
-                        for (size_t j = 0; j < sl.item_hashes.size(); ++j) {
-                            if (sl.item_hashes[j] == cur_item) {
-                                sl.selected_index = static_cast<int>(j);
-                                break;
-                            }
-                        }
-                    }
-                    discovered_slots_.push_back(std::move(sl));
+    auto collect_items_for_slot = [&](uint32_t slot_hash, bool log_sample) -> std::vector<uint32_t> {
+        std::vector<uint64_t> items_buf(kHeapBufQwords, 0);
+        std::vector<uint64_t> aux_buf(kHeapBufQwords, 0);
+        std::vector<uint32_t> items;
+
+        // 1a. Prefer vehicle-specific slot items first (avoids 1,700+ global cross-model parts)
+        if (model_hash != 0) {
+            rage::NativeCallContext im{};
+            im.push_u32(model_hash);
+            im.push_u32(slot_hash);
+            im.push_u64(reinterpret_cast<uint64_t>(items_buf.data()));
+            if (inv_->invoke_guarded(nat::GET_VEHICLE_MODEL_SLOT_ITEMS, im)) {
+                items = parse_rage_u32_array(items_buf.data(), items_buf.size(), 0, log_sample ? "model_slot_items" : nullptr);
+            }
+        }
+        // 1b. Per-vehicle active/available slot items
+        if (items.empty()) {
+            std::fill(items_buf.begin(), items_buf.end(), 0ULL);
+            rage::NativeCallContext ic2{};
+            ic2.push_handle(veh);
+            ic2.push_u32(slot_hash);
+            ic2.push_u64(reinterpret_cast<uint64_t>(items_buf.data()));
+            if (inv_->invoke_guarded(nat::GET_MOD_ITEMS_IN_SLOT_ON_VEH, ic2)) {
+                items = parse_rage_u32_array(items_buf.data(), items_buf.size(), 0, log_sample ? "slot_items_veh" : nullptr);
+            }
+        }
+        // 1c. Global fallback (used e.g. for purchasable paints)
+        if (items.empty()) {
+            std::fill(items_buf.begin(), items_buf.end(), 0ULL);
+            rage::NativeCallContext ic{};
+            ic.push_handle(veh);
+            ic.push_u32(slot_hash);
+            ic.push_u64(reinterpret_cast<uint64_t>(items_buf.data()));
+            ic.push_u64(reinterpret_cast<uint64_t>(aux_buf.data()));
+            if (inv_->invoke_guarded(nat::GET_MOD_ITEMS_FOR_SLOT, ic)) {
+                items = parse_rage_u32_array(items_buf.data(), items_buf.size(), 0, log_sample ? "slot_items" : nullptr);
+                if (items.empty()) {
+                    items = parse_rage_u32_array(aux_buf.data(), aux_buf.size(), 0, log_sample ? "slot_aux" : nullptr);
                 }
             }
         }
-        if (ui_) ui_->push_toast(i18n::tr("vopt.customs_sub"), "Scanned " + std::to_string(discovered_slots_.size()) + " slots", render::ToastSeverity::Info);
+        return items;
+    };
+
+    bool logged_slot_sample = false;
+    for (uint32_t slot_hash : slot_hashes) {
+        if (slot_hash == 0) continue;
+        DiscoveredModSlot sl;
+        sl.slot_hash = slot_hash;
+        sl.item_hashes = collect_items_for_slot(slot_hash, !logged_slot_sample);
+        if (!sl.item_hashes.empty()) {
+            logged_slot_sample = true;
+            discovered_slots_.push_back(std::move(sl));
+        }
+    }
+
+    // 2. Always query _GET_MOD_KIT_ITEMS as well and merge by _GET_VEHICLE_MOD_ITEM_SLOT
+    {
+        std::vector<uint64_t> kit_buf(kHeapBufQwords, 0);
+        rage::NativeCallContext kc{};
+        kc.push_handle(veh);
+        kc.push_u64(reinterpret_cast<uint64_t>(kit_buf.data()));
+        if (inv_->invoke_guarded(nat::GET_MOD_KIT_ITEMS, kc)) {
+            const auto kit_items = parse_rage_u32_array(kit_buf.data(), kit_buf.size(), 0, "kit");
+            NVI_LOG_INFO("VehicleScan raw kit(cap=0): ret=%d parsed=%zu w=[0x%llX, 0x%llX, 0x%llX, 0x%llX]",
+                         kc.result_bool() ? 1 : 0, kit_items.size(), kit_buf[0], kit_buf[1], kit_buf[2], kit_buf[3]);
+            for (uint32_t item_hash : kit_items) {
+                rage::NativeCallContext gs{};
+                gs.push_u32(item_hash);
+                uint32_t s_hash = 0;
+                if (inv_->invoke_guarded(nat::GET_VEHICLE_MOD_ITEM_SLOT, gs)) {
+                    s_hash = gs.result_u32();
+                }
+                if (s_hash == 0 || s_hash == kNullModSentinel) continue;
+                auto it = std::find_if(discovered_slots_.begin(), discovered_slots_.end(),
+                    [s_hash](const DiscoveredModSlot& s) { return s.slot_hash == s_hash; });
+                if (it == discovered_slots_.end()) {
+                    DiscoveredModSlot ns;
+                    ns.slot_hash = s_hash;
+                    ns.item_hashes.push_back(item_hash);
+                    discovered_slots_.push_back(std::move(ns));
+                } else if (std::find(it->item_hashes.begin(), it->item_hashes.end(), item_hash) == it->item_hashes.end()) {
+                    it->item_hashes.push_back(item_hash);
+                }
+            }
+        }
+    }
+
+    // 3. Enrich each discovered slot with category, current item, paint RGB table, and readable label
+    int paint_slot_ordinal = 0;
+    for (auto& sl : discovered_slots_) {
+        {
+            rage::NativeCallContext cat{};
+            cat.push_u32(sl.item_hashes[0]);
+            if (inv_->invoke_guarded(nat::GET_VEHICLE_MOD_CATEGORY, cat)) {
+                sl.category = cat.result_i32();
+            }
+        }
+        {
+            rage::NativeCallContext cur{};
+            cur.push_handle(veh);
+            cur.push_u32(sl.slot_hash);
+            if (inv_->invoke_guarded(nat::GET_CURRENT_MOD_ITEM_IN_SLOT, cur)) {
+                const uint32_t v = cur.result_u32();
+                sl.orig_item_hash = (v == kNullModSentinel) ? 0U : v;
+            }
+        }
+        if (sl.orig_item_hash == 0) {
+            for (uint32_t eq : equipped_items) {
+                if (eq != kNullModSentinel &&
+                    std::find(sl.item_hashes.begin(), sl.item_hashes.end(), eq) != sl.item_hashes.end()) {
+                    sl.orig_item_hash = eq;
+                    break;
+                }
+            }
+        }
+        if (sl.orig_item_hash != 0) {
+            if (std::find(sl.item_hashes.begin(), sl.item_hashes.end(), sl.orig_item_hash) == sl.item_hashes.end()) {
+                sl.item_hashes.insert(sl.item_hashes.begin(), sl.orig_item_hash);
+            }
+            for (size_t j = 0; j < sl.item_hashes.size(); ++j) {
+                if (sl.item_hashes[j] == sl.orig_item_hash) {
+                    sl.selected_index = static_cast<int>(j);
+                    break;
+                }
+            }
+        }
+
+        // Probe up to 6 items + midpoint safely with all 4 args (itemHash, &r, &g, &b) for paint RGB
+        const size_t probe_n = std::min<size_t>(sl.item_hashes.size(), 6);
+        auto probe_paint_item = [&](uint32_t item_hash) -> bool {
+            int32_t r = 0, g = 0, b = 0;
+            rage::NativeCallContext pr{};
+            pr.push_u32(item_hash);
+            pr.push_u64(reinterpret_cast<uint64_t>(&r));
+            pr.push_u64(reinterpret_cast<uint64_t>(&g));
+            pr.push_u64(reinterpret_cast<uint64_t>(&b));
+            return inv_->invoke_guarded(nat::GET_PURCHASABLE_PAINT_RGB, pr) && pr.result_bool();
+        };
+        for (size_t k = 0; k < probe_n; ++k) {
+            if (probe_paint_item(sl.item_hashes[k])) {
+                sl.is_paint = true;
+                break;
+            }
+        }
+        if (!sl.is_paint && sl.item_hashes.size() > 6) {
+            sl.is_paint = probe_paint_item(sl.item_hashes[sl.item_hashes.size() / 2]);
+        }
+        if (sl.is_paint) {
+            sl.paints.reserve(sl.item_hashes.size());
+            for (uint32_t ih : sl.item_hashes) {
+                int32_t r = 0, g = 0, b = 0;
+                rage::NativeCallContext pr{};
+                pr.push_u32(ih);
+                pr.push_u64(reinterpret_cast<uint64_t>(&r));
+                pr.push_u64(reinterpret_cast<uint64_t>(&g));
+                pr.push_u64(reinterpret_cast<uint64_t>(&b));
+                if (inv_->invoke_guarded(nat::GET_PURCHASABLE_PAINT_RGB, pr) && pr.result_bool()) {
+                    sl.paints.push_back(PaintModItem{ih, r, g, b});
+                }
+            }
+        }
+
+        char lbl[64]{};
+        if (sl.is_paint) {
+            const char* ptype = (paint_slot_ordinal == 0) ? "Primary"
+                              : (paint_slot_ordinal == 1) ? "Secondary" : "Accent";
+            std::snprintf(lbl, sizeof(lbl), "Paint %s (%zu)", ptype, sl.item_hashes.size());
+            ++paint_slot_ordinal;
+        } else {
+            const char* known_name = nullptr;
+            for (const auto& bs : kBodySlots) {
+                if (match_slot_name(sl.slot_hash, bs.slot_name)) {
+                    known_name = bs.slot_name;
+                    break;
+                }
+            }
+            if (known_name) {
+                std::snprintf(lbl, sizeof(lbl), "%s (%zu)", known_name, sl.item_hashes.size());
+            } else {
+                std::snprintf(lbl, sizeof(lbl), "Slot 0x%08X [cat %d] (%zu)",
+                              sl.slot_hash, sl.category, sl.item_hashes.size());
+            }
+        }
+        sl.label = lbl;
+
+        NVI_LOG_INFO("VehicleScan: slot=0x%08X cat=%d paint=%d items=%zu orig=0x%08X (%s)",
+                     sl.slot_hash, sl.category, sl.is_paint ? 1 : 0,
+                     sl.item_hashes.size(), sl.orig_item_hash, sl.label.c_str());
+    }
+
+    // Filter out non-customizable 1-item slots so Slot Browser only lists changeable parts/paints
+    discovered_slots_.erase(
+        std::remove_if(discovered_slots_.begin(), discovered_slots_.end(),
+            [](const DiscoveredModSlot& sl) {
+                return sl.item_hashes.size() < 2U;
+            }),
+        discovered_slots_.end());
+
+    // Sort main paints (by palette size) and named customization slots first in Slot Browser
+    std::stable_sort(discovered_slots_.begin(), discovered_slots_.end(),
+        [](const DiscoveredModSlot& a, const DiscoveredModSlot& b) {
+            const int wa = a.is_paint ? 2 : (a.label.rfind("Slot 0x", 0) == 0 ? 0 : 1);
+            const int wb = b.is_paint ? 2 : (b.label.rfind("Slot 0x", 0) == 0 ? 0 : 1);
+            if (wa != wb) return wa > wb;
+            return a.item_hashes.size() > b.item_hashes.size();
+        });
+
+    NVI_LOG_INFO("VehicleScan: total slots=%zu, paint_slots=%d, presets=%zu",
+                 discovered_slots_.size(), paint_slot_ordinal, preset_hashes_.size());
+
+    if (show_toast && ui_) {
+        ui_->push_toast(i18n::tr("vopt.customs_sub"),
+                        "Scanned " + std::to_string(discovered_slots_.size()) + " slots, " +
+                        std::to_string(preset_hashes_.size()) + " presets",
+                        discovered_slots_.empty() ? render::ToastSeverity::Warn : render::ToastSeverity::Success);
+    }
+}
+
+void VehicleOptionsModule::scan_current_vehicle_slots() {
+    auto run_scan = [this]() {
+        scan_vehicle_sync(current_vehicle(), true);
     };
 
     if (fibers_) {
         fibers_->spawn_job("veh_scan_slots", std::move(run_scan));
     } else {
         run_scan();
+    }
+}
+
+void VehicleOptionsModule::cycle_vehicle_preset(int dir) {
+    auto run_preset = [this, dir]() {
+        const auto veh = current_vehicle();
+        if (!veh.valid() && (!inv_ || inv_->backend() != rage::InvokeBackend::MockPreview)) return;
+        if (last_scanned_veh_.lo != veh.lo) {
+            scan_vehicle_sync(veh, false);
+        }
+        if (preset_hashes_.empty()) {
+            if (ui_) ui_->push_toast(i18n::tr("vopt.customs_sub"), "No presets for this vehicle", render::ToastSeverity::Info);
+            return;
+        }
+        const int n = static_cast<int>(preset_hashes_.size());
+        preset_idx_ = ((preset_idx_ + dir) % n + n) % n;
+        const uint32_t preset_hash = preset_hashes_[static_cast<size_t>(preset_idx_)];
+        rage::NativeCallContext ap{};
+        ap.push_handle(veh);
+        ap.push_u32(preset_hash);
+        inv_->invoke_guarded(nat::APPLY_VEHICLE_PRESET_BY_HASH, ap);
+        if (ui_) {
+            char msg[64]{};
+            std::snprintf(msg, sizeof(msg), "Preset %d / %d (0x%08X)", preset_idx_ + 1, n, preset_hash);
+            ui_->push_toast(i18n::tr("vopt.customs_sub"), msg, render::ToastSeverity::Success);
+        }
+    };
+    if (fibers_) {
+        fibers_->spawn_job("veh_cycle_preset", std::move(run_preset));
+    } else {
+        run_preset();
     }
 }
 
@@ -984,11 +1642,20 @@ void VehicleOptionsModule::cycle_discovered_slot(size_t slot_idx, int dir) {
     sl.selected_index = next_shifted - 1;
 
     if (!fibers_ || (online_ && online_->is_blocked())) return;
+    const uint32_t slot_hash = sl.slot_hash;
     const uint32_t remove_hash = (prev >= 0 && prev < n) ? sl.item_hashes[static_cast<size_t>(prev)] : 0u;
-    const uint32_t add_hash = (sl.selected_index >= 0 && sl.selected_index < n) ? sl.item_hashes[static_cast<size_t>(sl.selected_index)] : 0u;
-    fibers_->spawn_job("veh_dyn_mod", [this, remove_hash, add_hash]() {
+    uint32_t add_hash = (sl.selected_index >= 0 && sl.selected_index < n) ? sl.item_hashes[static_cast<size_t>(sl.selected_index)] : 0u;
+    if (add_hash == 0 && sl.orig_item_hash != 0) {
+        add_hash = sl.orig_item_hash;
+    }
+    fibers_->spawn_job("veh_dyn_mod", [this, slot_hash, remove_hash, add_hash]() {
         const auto veh = current_vehicle();
         if (!veh.valid()) return;
+        rage::NativeCallContext mk{};
+        mk.push_handle(veh);
+        mk.push_i32(0);
+        inv_->invoke_guarded(nat::SET_VEHICLE_MOD_KIT, mk);
+
         if (remove_hash != 0) {
             rage::NativeCallContext rm{};
             rm.push_handle(veh);
@@ -1004,6 +1671,8 @@ void VehicleOptionsModule::cycle_discovered_slot(size_t slot_idx, int dir) {
             add.push_u32(add_hash);
             inv_->invoke_guarded(nat::ADD_MOD_ITEM_TO_VEHICLE, add);
         }
+        NVI_LOG_INFO("VehicleCustoms dyn_slot 0x%08X: remove=0x%08X add=0x%08X",
+                     slot_hash, remove_hash, add_hash);
     });
 }
 
@@ -1124,29 +1793,93 @@ void VehicleOptionsModule::request_high_detail_model() {
 
 void VehicleOptionsModule::apply_paint_to_vehicle(rage::EntityHandle veh) {
     if (!veh.valid() || !inv_) return;
-    if (!orig_paint_captured_) {
-        int32_t p1 = 0, p2 = 0;
-        rage::NativeCallContext gc{};
-        gc.push_handle(veh);
-        gc.push_u64(reinterpret_cast<uint64_t>(&p1));
-        gc.push_u64(reinterpret_cast<uint64_t>(&p2));
-        if (inv_->invoke_guarded(nat::GET_VEHICLE_COLOURS, gc)) {
-            orig_primary_color_ = p1;
-            orig_secondary_color_ = p2;
-            orig_paint_captured_ = true;
-        }
+    if (last_scanned_veh_.lo != veh.lo || discovered_slots_.empty()) {
+        scan_vehicle_sync(veh, false);
     }
-    // Query matching paint item via RAGE9 paint RGB lookup + apply mod kit
+
     rage::NativeCallContext mk{};
     mk.push_handle(veh);
     mk.push_i32(0);
     inv_->invoke_guarded(nat::SET_VEHICLE_MOD_KIT, mk);
 
-    const auto& p = kPaintPresets[static_cast<size_t>(std::clamp(primary_color_idx_, 0, 15))];
-    const uint32_t paint_tag = hash::joaat32(p.name) ^ static_cast<uint32_t>(primary_finish_idx_ * 31);
-    rage::NativeCallContext rgb{};
-    rgb.push_u32(paint_tag);
-    inv_->invoke_guarded(nat::GET_PURCHASABLE_PAINT_RGB, rgb);
+    uint32_t model_hash = 0;
+    {
+        rage::NativeCallContext mc{};
+        mc.push_handle(veh);
+        if (inv_->invoke_guarded(nat::GET_ENTITY_MODEL, mc)) {
+            model_hash = mc.result_u32();
+        }
+    }
+
+    // Collect paint slots discovered via _GET_PURCHASABLE_PAINT_RGB
+    std::vector<DiscoveredModSlot*> paint_slots;
+    for (auto& sl : discovered_slots_) {
+        if (sl.is_paint && !sl.paints.empty()) {
+            paint_slots.push_back(&sl);
+        }
+    }
+    if (paint_slots.empty()) {
+        NVI_LOG_WARN("VehiclePaint: no paintable RAGE9 mod slots on vehicle (discovered=%zu)",
+                     discovered_slots_.size());
+        if (ui_) {
+            ui_->push_toast(i18n::tr("vopt.customs.paint_sub"),
+                            "No paint slot on this vehicle",
+                            render::ToastSeverity::Warn);
+        }
+        return;
+    }
+
+    auto apply_nearest_to_slot = [&](DiscoveredModSlot* sl, int preset_idx) {
+        if (!sl || sl->paints.empty()) return;
+        const auto& target = kPaintPresets[static_cast<size_t>(std::clamp(preset_idx, 0, static_cast<int>(kPaintPresets.size()) - 1))];
+        size_t best_i = 0;
+        int64_t best_dist = INT64_MAX;
+        for (size_t i = 0; i < sl->paints.size(); ++i) {
+            const int64_t dr = static_cast<int64_t>(sl->paints[i].r) - target.r;
+            const int64_t dg = static_cast<int64_t>(sl->paints[i].g) - target.g;
+            const int64_t db = static_cast<int64_t>(sl->paints[i].b) - target.b;
+            const int64_t d2 = dr * dr + dg * dg + db * db;
+            if (d2 < best_dist) {
+                best_dist = d2;
+                best_i = i;
+            }
+        }
+        const uint32_t new_item = sl->paints[best_i].item_hash;
+        if (sl->selected_index >= 0 && static_cast<size_t>(sl->selected_index) < sl->item_hashes.size()) {
+            const uint32_t old_item = sl->item_hashes[static_cast<size_t>(sl->selected_index)];
+            if (old_item != 0 && old_item != new_item) {
+                rage::NativeCallContext rm{};
+                rm.push_handle(veh);
+                rm.push_u32(old_item);
+                inv_->invoke_guarded(nat::REMOVE_MOD_ITEM_FROM_VEHICLE, rm);
+            }
+        }
+        rage::NativeCallContext pre{};
+        pre.push_u32(new_item);
+        inv_->invoke_guarded(nat::PRELOAD_MOD_ITEM_ASSET, pre);
+
+        rage::NativeCallContext add{};
+        add.push_handle(veh);
+        add.push_u32(new_item);
+        inv_->invoke_guarded(nat::ADD_MOD_ITEM_TO_VEHICLE, add);
+
+        for (size_t j = 0; j < sl->item_hashes.size(); ++j) {
+            if (sl->item_hashes[j] == new_item) {
+                sl->selected_index = static_cast<int>(j);
+                break;
+            }
+        }
+        NVI_LOG_INFO("VehiclePaint: slot=0x%08X applied item=0x%08X rgb=(%d,%d,%d) for '%s'",
+                     sl->slot_hash, new_item, sl->paints[best_i].r, sl->paints[best_i].g, sl->paints[best_i].b, target.name);
+    };
+
+    apply_nearest_to_slot(paint_slots[0], primary_color_idx_);
+    if (paint_slots.size() >= 2) {
+        apply_nearest_to_slot(paint_slots[1], secondary_color_idx_);
+    }
+    if (paint_slots.size() >= 3) {
+        apply_nearest_to_slot(paint_slots[2], pearlescent_idx_);
+    }
 }
 
 void VehicleOptionsModule::apply_paint() {
@@ -1172,7 +1905,34 @@ void VehicleOptionsModule::restore_original_paint() {
         fibers_->spawn_job("veh_restore_paint", [this]() {
             const auto veh = current_vehicle();
             if (!veh.valid()) return;
-            apply_paint_to_vehicle(veh);
+            for (auto& sl : discovered_slots_) {
+                if (!sl.is_paint) continue;
+                if (sl.selected_index >= 0 && static_cast<size_t>(sl.selected_index) < sl.item_hashes.size()) {
+                    const uint32_t cur_item = sl.item_hashes[static_cast<size_t>(sl.selected_index)];
+                    if (cur_item != 0 && cur_item != sl.orig_item_hash) {
+                        rage::NativeCallContext rm{};
+                        rm.push_handle(veh);
+                        rm.push_u32(cur_item);
+                        inv_->invoke_guarded(nat::REMOVE_MOD_ITEM_FROM_VEHICLE, rm);
+                    }
+                }
+                if (sl.orig_item_hash != 0) {
+                    rage::NativeCallContext pre{};
+                    pre.push_u32(sl.orig_item_hash);
+                    inv_->invoke_guarded(nat::PRELOAD_MOD_ITEM_ASSET, pre);
+                    rage::NativeCallContext add{};
+                    add.push_handle(veh);
+                    add.push_u32(sl.orig_item_hash);
+                    inv_->invoke_guarded(nat::ADD_MOD_ITEM_TO_VEHICLE, add);
+                }
+                sl.selected_index = -1;
+                for (size_t j = 0; j < sl.item_hashes.size(); ++j) {
+                    if (sl.item_hashes[j] == sl.orig_item_hash) {
+                        sl.selected_index = static_cast<int>(j);
+                        break;
+                    }
+                }
+            }
             if (ui_) ui_->push_toast(i18n::tr("vopt.customs.paint_sub"), i18n::tr("vopt.customs.restore_paint"), render::ToastSeverity::Info);
         });
     }

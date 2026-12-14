@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "modules/world_module.hpp"
 #include "common/hash.hpp"
 #include "common/logger.hpp"
@@ -76,18 +80,20 @@ void WorldModule::init(
 
     reg_->register_item({"world.hour", "world", "world.hour", "world.hour_desc",
         FeatureKind::IntSlider, FeatureFlag::None, 0.f, 23.f, 1.f, "%02d h",
-        [this]() { return static_cast<float>(target_hour_); },
+        [this]() { return static_cast<float>(tele_.hour); },
         [this](float v) {
             target_hour_ = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 23);
-            apply_clock_time(target_hour_, target_minute_, 0);
+            tele_.hour = target_hour_;
+            apply_clock_time(target_hour_, tele_.minute, 0);
         }, {}, {}, ""});
 
     reg_->register_item({"world.minute", "world", "world.minute", "world.minute_desc",
         FeatureKind::IntSlider, FeatureFlag::None, 0.f, 59.f, 5.f, "%02d m",
-        [this]() { return static_cast<float>(target_minute_); },
+        [this]() { return static_cast<float>(tele_.minute); },
         [this](float v) {
             target_minute_ = std::clamp(static_cast<int32_t>(std::lround(v)), 0, 59);
-            apply_clock_time(target_hour_, target_minute_, 0);
+            tele_.minute = target_minute_;
+            apply_clock_time(tele_.hour, target_minute_, 0);
         }, {}, {}, ""});
 
     reg_->register_item({"world.noon", "world", "world.noon", "world.noon_desc",

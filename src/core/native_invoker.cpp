@@ -1,5 +1,10 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "core/native_invoker.hpp"
 #include "core/seh_boundary.hpp"
+#include "common/hash.hpp"
 #include "common/logger.hpp"
 #include <algorithm>
 #include <cmath>
@@ -244,6 +249,9 @@ bool NativeInvoker::spawn_vehicle(uint64_t model_hash, Vec3 pos, float heading_r
             ++mock_.spawned_vehicle_count;
             mock_.last_spawned_vehicle = model_hash;
             mock_.current_vehicle = EntityHandle{0x20000000ULL + mock_.spawned_vehicle_count, 1ULL};
+            mock_.veh_owned_by_player = false;
+            mock_.veh_stolen = true;
+            mock_.veh_has_tracker = true;
             out_handle = mock_.current_vehicle;
             return true;
         }
@@ -568,17 +576,15 @@ bool NativeInvoker::invoke_mock(uint64_t hash, NativeCallContext& ctx) noexcept 
         case 0xD3102DEA56E81C60ULL: // _TASK_START_SCENARIO_IN_PLACE_2
             return true;
 
-        // VEHICLE CUSTOMS MOCKS
+        // VEHICLE CUSTOMS & ANTI-THEFT MOCKS
         case 0x3A33F4F946FA55EEULL: // SET_VEHICLE_MOD_KIT
         case 0x813BB26FB97959B2ULL: // _PRELOAD_MOD_ITEM_ASSET
         case 0xF8D9720AB9633C40ULL: // _ADD_MOD_ITEM_TO_VEHICLE
-        case 0xBAF45734DD937C4EULL: // _REMOVE_MOD_ITEM_FROM_VEHICLE
-        case 0xCC9674C536710C5CULL: // _GET_PURCHASABLE_PAINT_RGB
-        case 0x9CD285459F2C40F9ULL: // GET_VEHICLE_COLOURS
+        case 0x6641A3E95C5A9BCFULL: // _APPLY_VEHICLE_PRESET_BY_HASH
         case 0x26C8AB6462ED073BULL: // _SET_TYRE_PRESET
         case 0x066BB7701A1F08A3ULL: // _SET_VEHICLE_TYRE_BULLETPROOF
         case 0xFD8A04887C6EC83BULL: // SET_VEHICLE_WHEELS_CAN_BREAK
-        case 0x2D3301DFFC5A2B99ULL: // SUPPRESS_NEONS_ON_VEHICLE
+        case 0x2D3301DFFC5A2B99ULL: // SUPPRESS_NEONS_ON_VEHICLE / _STOP_VEHICLE_ALARM
         case 0x627BE048D91DF1C7ULL: // _RESET_VEHICLE_NUMBER_PLATE_TEXT
         case 0x2B04D92D74EB602DULL: // LOWER_CONVERTIBLE_ROOF
         case 0x7B979FB614C5499EULL: // RAISE_CONVERTIBLE_ROOF
@@ -587,6 +593,124 @@ bool NativeInvoker::invoke_mock(uint64_t hash, NativeCallContext& ctx) noexcept 
         case 0xF8608BD96BB7A1E7ULL: // _SET_NITROUS_LEVEL
         case 0x27AF2B2CB362AC7BULL: // SET_PETROL_FRACTION
         case 0x6B5AE56CDDA2D72AULL: // SET_MIN_PETROL_FRACTION
+        case 0xE645C63385285F13ULL: // SET_VEHICLE_NEEDS_TO_BE_HOTWIRED
+        case 0xE0EF4FFB6A7C23C7ULL: // _SET_VEHICLE_NEEDS_KEYS
+        case 0xEF7185CF3B34C7C6ULL: // _SET_VEHICLE_NEVER_UNLOCKS
+        case 0xAF1B44ADE11A2AB3ULL: // SET_VEHICLE_ALARM
+        case 0xBF4D48DAFE1A0EC1ULL: // _CLEAR_CUSTOM_VEHICLE_ACCESS_FLAGS
+            return true;
+        case 0x12C6863A44A5C057ULL: // SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER
+            if (ctx.arg_cell_count >= 3) mock_.veh_owned_by_player = (ctx.arg_cells[2] != 0);
+            return true;
+        case 0x200DA36593CD037EULL: // SET_VEHICLE_IS_STOLEN
+            if (ctx.arg_cell_count >= 3) mock_.veh_stolen = (ctx.arg_cells[2] != 0);
+            return true;
+        case 0xBAF45734DD937C4EULL: // _REMOVE_MOD_ITEM_FROM_VEHICLE
+            if (ctx.arg_cell_count >= 3 && static_cast<uint32_t>(ctx.arg_cells[2]) == 0x77AA0001U) {
+                mock_.veh_has_tracker = false;
+            }
+            return true;
+        case 0x2E5604C482904422ULL: // _GET_MOD_SLOTS_FOR_VEHICLE
+            if (ctx.arg_cell_count >= 3 && ctx.arg_cells[2] != 0) {
+                auto* buf = reinterpret_cast<uint64_t*>(ctx.arg_cells[2]);
+                constexpr uint32_t kMockSlots[] = {
+                    0x538443BFU, // MOD_ENGINE (joaat32) -> placeholder; module accepts slot hashes
+                    0x11000001U, // Engine
+                    0x11000002U, // Brakes
+                    0x11000003U, // Spoiler
+                    0x11000004U, // Exhaust
+                    0x55000000U, // Primary Paint
+                    0x55000100U, // Secondary Paint
+                };
+                buf[0] = 7;
+                for (size_t i = 0; i < 7; ++i) buf[1 + i] = kMockSlots[i];
+            }
+            return true;
+        case 0x0E0FD900737C79F8ULL: // _GET_MOD_ITEMS_FOR_SLOT
+            if (ctx.arg_cell_count >= 5 && ctx.arg_cells[3] != 0) {
+                const uint32_t slot = static_cast<uint32_t>(ctx.arg_cells[2]);
+                auto* buf = reinterpret_cast<uint64_t*>(ctx.arg_cells[3]);
+                const size_t cnt = (slot == 0x55000000U || slot == 0x55000100U) ? 4 : 5;
+                buf[0] = cnt;
+                for (size_t i = 0; i < cnt; ++i) {
+                    buf[1 + i] = static_cast<uint64_t>(slot + static_cast<uint32_t>(i + 1));
+                }
+            }
+            return true;
+        case 0xE51D7285C47A12D1ULL: // _GET_MOD_ITEMS_IN_SLOT_ON_VEHICLE
+        case 0xA94B764BC661FD57ULL: // _GET_MOD_ITEMS_ON_VEHICLE
+            return true;
+        case 0x16622DEA083F0D14ULL: // _GET_MOD_KIT_ITEMS (emulates real RAGE9 1.0.2.1 scrArray out-pointer +0x20)
+            if (ctx.arg_cell_count >= 3 && ctx.arg_cells[2] != 0) {
+                struct MockScrArray {
+                    uint64_t vtable;
+                    uint32_t count;
+                    uint32_t cap;
+                    uint64_t stride;
+                    uint64_t flags;
+                    uint64_t tail_hdr;
+                    uint32_t elems[2];
+                };
+                static const MockScrArray kMockKit{
+                    0x7FF000001000ULL, 2U, 2U, 4ULL, 0x21ULL, 0x7FF000000500ULL, {0x99000001U, 0x99000002U}
+                };
+                auto* buf = reinterpret_cast<uint64_t*>(ctx.arg_cells[2]);
+                buf[0] = reinterpret_cast<uint64_t>(&kMockKit);
+            }
+            return true;
+        case 0x5F92584040AFFA8BULL: // _GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE
+            if (ctx.arg_cell_count >= 3 && static_cast<uint32_t>(ctx.arg_cells[2]) == hash::joaat32("tracker")) {
+                ctx.return_cells[0] = mock_.veh_has_tracker ? 0x77AA0001ULL : 0ULL;
+            } else {
+                ctx.return_cells[0] = 0ULL;
+            }
+            return true;
+        case 0x40A1B1F0CA052032ULL: // _GET_VEHICLE_MOD_CATEGORY_FROM_ITEM
+            ctx.return_cells[0] = 1ULL;
+            return true;
+        case 0xAC7E989CA0303B7AULL: // _GET_VEHICLE_MOD_ITEM_SLOT
+            if (ctx.arg_cell_count >= 1 &&
+                (static_cast<uint32_t>(ctx.arg_cells[0]) & 0xFFFF0000U) == 0x99000000U) {
+                ctx.return_cells[0] = 0x11000005ULL;
+            } else {
+                ctx.return_cells[0] = 0ULL;
+            }
+            return true;
+        case 0x2A3EF9B7C56C783AULL: // _IS_MOD_INSTALLED_ON_VEHICLE
+            ctx.return_cells[0] = 1ULL;
+            return true;
+        case 0xC16C62D9131B10A7ULL: // _GET_POSSIBLE_PRESETS_FOR_VEHICLE
+            if (ctx.arg_cell_count >= 3 && ctx.arg_cells[2] != 0) {
+                auto* buf = reinterpret_cast<uint64_t*>(ctx.arg_cells[2]);
+                buf[0] = 3;
+                buf[1] = 0xAA000001ULL;
+                buf[2] = 0xAA000002ULL;
+                buf[3] = 0xAA000003ULL;
+            }
+            return true;
+        case 0xCC9674C536710C5CULL: // _GET_PURCHASABLE_PAINT_RGB
+            if (ctx.arg_cell_count >= 4) {
+                const uint32_t item = static_cast<uint32_t>(ctx.arg_cells[0]);
+                auto* r = reinterpret_cast<int32_t*>(ctx.arg_cells[1]);
+                auto* g = reinterpret_cast<int32_t*>(ctx.arg_cells[2]);
+                auto* b = reinterpret_cast<int32_t*>(ctx.arg_cells[3]);
+                const uint32_t base = item & ~0xFFU;
+                const uint32_t idx = item & 0xFFU;
+                if ((base == 0x55000000U || base == 0x55000100U) && idx >= 1 && idx <= 4 && r && g && b) {
+                    constexpr int32_t kRgb[4][3] = {
+                        {12, 13, 16},     // Obsidian Black
+                        {242, 244, 247},  // Alpine White
+                        {242, 68, 152},   // Miami Vice Pink
+                        {28, 108, 245},   // Electric Blue
+                    };
+                    *r = kRgb[idx - 1][0];
+                    *g = kRgb[idx - 1][1];
+                    *b = kRgb[idx - 1][2];
+                    ctx.return_cells[0] = 1ULL;
+                    return true;
+                }
+            }
+            ctx.return_cells[0] = 0ULL;
             return true;
 
         // VISUALS & MISSION MOCKS
@@ -606,6 +730,43 @@ bool NativeInvoker::invoke_mock(uint64_t hash, NativeCallContext& ctx) noexcept 
         case 0x5C6F8422C801AE63ULL: // _RESET_PLAYER_SPECIAL_ABILITY
         case 0x33D253FD995F1CE2ULL: // _SET_PERSCHAR_RELATIONSHIP_SCORE
         case 0x37A6A63FE57FA549ULL: // SET_MISSION_FLAG
+            return true;
+
+        // INVENTORY & CURRENCY MOCKS
+        case 0x5C09919CEC2DCB5DULL: // _INVENTORY_GET_INVENTORY_ID_FROM_PED
+        case 0x1D700EA3D8997483ULL: // _INVENTORY_GET_CHARACTER_INVENTORY_ID
+            ctx.return_cells[0] = 1ULL;
+            return true;
+        case 0xF130826A5222E183ULL: // _INVENTORY_GET_ITEM_QUANTITY_IN_PATHSET
+            if (ctx.arg_cell_count >= 3 && static_cast<uint32_t>(ctx.arg_cells[1]) == 0x7C407083U) {
+                const uint32_t path = static_cast<uint32_t>(ctx.arg_cells[2]);
+                if (path == 0x96F2DE61U) ctx.return_cells[0] = static_cast<uint64_t>(mock_.cash_wallet);
+                else if (path == 0x545AA73AU) ctx.return_cells[0] = static_cast<uint64_t>(mock_.cash_bank);
+                else if (path == 0xA1768710U) ctx.return_cells[0] = static_cast<uint64_t>(mock_.cash_stash);
+                else ctx.return_cells[0] = 0ULL;
+            }
+            return true;
+        case 0xCB938A84ADA7AA53ULL: // _ADD_INVENTORY_ITEM_TO_PED (ped(2), itemHash(1), guid*(1), qty(1))
+            if (ctx.arg_cell_count >= 5 && static_cast<uint32_t>(ctx.arg_cells[2]) == 0x7C407083U) {
+                const int64_t qty = static_cast<int32_t>(ctx.arg_cells[4]);
+                mock_.cash_wallet = std::max<int64_t>(0, mock_.cash_wallet + qty);
+                ctx.return_cells[0] = 1ULL;
+            }
+            return true;
+        case 0x1CBAF3CD83359F0EULL: // _APPLY_INVENTORY_UPDATES
+        case 0x3A4F8A203A40DC55ULL: // _INVENTORY_GET_CHARACTER_ROOT_GUID
+        case 0x591D551A3AEFC4CCULL: // _STAT_LOG_MONEY_EARNED
+            return true;
+        case 0xE7A37576779202C1ULL: // INVENTORY_GET_GUID_FROM_ITEMID
+            ctx.return_cells[0] = (mock_.cash_wallet > 0) ? 1ULL : 0ULL;
+            return true;
+        case 0x45784518C096EBA4ULL: // GET_PED_MONEY
+            ctx.return_cells[0] = static_cast<uint64_t>(static_cast<uint32_t>(mock_.ped_money));
+            return true;
+        case 0x797B3E4A563769F1ULL: // SET_PED_MONEY
+            if (ctx.arg_cell_count >= 3) {
+                mock_.ped_money = static_cast<int32_t>(ctx.arg_cells[2] & 0xFFFFULL);
+            }
             return true;
         default:
             return false;

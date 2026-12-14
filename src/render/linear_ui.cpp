@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "render/linear_ui.hpp"
 #include "render/theme.hpp"
 #include "common/i18n.hpp"
@@ -117,7 +121,9 @@ void LinearUI::adjust_slider(const FeatureItem& item, int direction) {
     if (!registry_ || !item.getter || !item.setter) return;
     float val = item.getter();
     val += static_cast<float>(direction) * item.step_val;
-    val = std::clamp(val, item.min_val, item.max_val);
+    if (item.kind != FeatureKind::EnumCycle) {
+        val = std::clamp(val, item.min_val, item.max_val);
+    }
     registry_->set_value(item.id, val);
 }
 
@@ -795,10 +801,14 @@ void LinearUI::draw(
         }
         float ty = bottom_cursor_y;
         for (auto it = toasts_.rbegin(); it != toasts_.rend(); ++it) {
-            const float tw = 320.0f * dpi;
-            const float th = 52.0f * dpi;
-            const float tx = safe_right - tw;
-            ty -= th;
+            const ImVec2 tsz = sans->CalcTextSizeA(sz_row, FLT_MAX, 0.0f, it->title.c_str());
+            const ImVec2 bsz = sans->CalcTextSizeA(sz_desc, FLT_MAX, 0.0f, it->body.c_str());
+            const float needed_w = std::max(tsz.x + 38.0f * dpi, bsz.x + 28.0f * dpi);
+            const float max_tw = std::max(320.0f * dpi, std::min(520.0f * dpi, (safe_right - safe_left) * 0.45f));
+            const float tw = std::floor(std::clamp(needed_w, 320.0f * dpi, max_tw));
+            const float th = std::floor(52.0f * dpi);
+            const float tx = std::floor(safe_right - tw);
+            ty = std::floor(ty - th);
             bg->AddRectFilled(ImVec2(tx, ty), ImVec2(tx + tw, ty + th), COL_BG_BACKDROP, 3.0f);
             bg->AddRect(ImVec2(tx, ty), ImVec2(tx + tw, ty + th), COL_BORDER_ACTIVE, 3.0f, 0, 1.0f);
             const ImU32 dot_col = (it->sev == ToastSeverity::Error) ? COL_ERR

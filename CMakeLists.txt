@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NativeVI VERSION 0.1.0 LANGUAGES CXX)
+project(NativeVI VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -112,7 +112,7 @@ add_library(nativevi_loader SHARED
 )
 set_target_properties(nativevi_loader PROPERTIES OUTPUT_NAME "NativeVI" PREFIX "" SUFFIX ".asi")
 target_include_directories(nativevi_loader PRIVATE include src ${minhook_SOURCE_DIR}/include)
-target_link_libraries(nativevi_loader PRIVATE minhook d3d12 dxgi)
+target_link_libraries(nativevi_loader PRIVATE minhook)
 nvi_apply_common_flags(nativevi_loader)
 
 # 6. Hot-reloadable NativeVI Core DLL
@@ -208,6 +208,8 @@ if(BUILD_TESTING)
         src/render/theme.cpp
         src/render/linear_ui.cpp
         src/modules/vehicle_options_module.cpp
+        src/modules/vehicle_spawn_module.cpp
+        src/modules/player_module.cpp
         src/modules/inspector_module.cpp
         src/modules/visuals_module.cpp
         src/modules/mission_module.cpp

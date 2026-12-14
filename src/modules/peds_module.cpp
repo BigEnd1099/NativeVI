@@ -1,5 +1,10 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "modules/peds_module.hpp"
 #include "common/i18n.hpp"
+#include "common/logger.hpp"
 #include "data/catalog_search.hpp"
 #include <cmath>
 #include <cstdio>
@@ -13,6 +18,12 @@ constexpr uint64_t DOES_ENTITY_EXIST        = 0xD1F0E9882BD42914ULL;
 constexpr uint64_t GET_ENTITY_COORDS        = 0x6C660BB25792A0F9ULL;
 constexpr uint64_t GET_ENTITY_HEADING       = 0x91D0AAF83DCF226AULL;
 constexpr uint64_t SET_ENTITY_INVINCIBLE    = 0x3BD903475A3C78C9ULL;
+constexpr uint64_t SET_ENTITY_VISIBLE       = 0x37B27ED0E86B4B03ULL;
+constexpr uint64_t IS_MODEL_VALID           = 0xF848F103C6D37271ULL;
+constexpr uint64_t IS_MODEL_A_PED           = 0x292E82253C0F6216ULL;
+constexpr uint64_t REQUEST_MODEL            = 0x9DB903CF05D701C5ULL;
+constexpr uint64_t HAS_MODEL_LOADED         = 0x622A2E49ED7C4747ULL;
+constexpr uint64_t SET_MODEL_NO_LONGER      = 0xD742B065B5269106ULL;
 constexpr uint64_t DELETE_PED               = 0x066C9A3A33F10EBFULL;
 constexpr uint64_t GET_PED_GROUP_INDEX      = 0x4B18598A0E9D1ECCULL;
 constexpr uint64_t SET_PED_AS_GROUP_LEADER  = 0xAB9A0431D587E69FULL;
@@ -70,6 +81,7 @@ void PedsModule::init(
                     const auto& list = catalogs_->peds();
                     out.reserve(grp.indices.size());
                     for (size_t idx : grp.indices) {
+                        if (idx < valid_mask_.size() && valid_mask_[idx] == 1) continue;
                         const auto& p = list[idx];
                         FeatureItem it;
                         it.id = "peds.m_" + std::to_string(idx);
@@ -101,6 +113,7 @@ void PedsModule::init(
                         out.reserve(end - start);
                         for (size_t k = start; k < end; ++k) {
                             const size_t idx = grp.indices[k];
+                            if (idx < valid_mask_.size() && valid_mask_[idx] == 1) continue;
                             const auto& p = list[idx];
                             FeatureItem it;
                             it.id = "peds.m_" + std::to_string(idx);
@@ -122,6 +135,7 @@ void PedsModule::init(
             size_t added = 0;
             const auto& list = catalogs_->peds();
             for (size_t i = 0; i < list.size() && added < max_add; ++i) {
+                if (i < valid_mask_.size() && valid_mask_[i] == 1) continue;
                 const auto& p = list[i];
                 if (data::contains_ascii_ci(p.model, q)) {
                     FeatureItem it;
@@ -138,11 +152,64 @@ void PedsModule::init(
             }
         });
     }
+
+    if (catalogs_) {
+        valid_mask_.assign(catalogs_->peds().size(), 0);
+        validate_cursor_ = 0;
+    }
+}
+
+void PedsModule::on_script_tick(double) {
+    if (!inv_ || !catalogs_ || (online_ && online_->is_blocked())) return;
+    if (inv_->backend() == rage::InvokeBackend::MockPreview) return;
+
+    if (validate_cursor_ < valid_mask_.size()) {
+        const auto& list = catalogs_->peds();
+        const size_t end = std::min(validate_cursor_ + 40, valid_mask_.size());
+        for (; validate_cursor_ < end; ++validate_cursor_) {
+            const uint64_t mh = list[validate_cursor_].hash;
+            rage::NativeCallContext vc{};
+            vc.push_u64(mh);
+            const bool is_valid = inv_->invoke_guarded(nat::IS_MODEL_VALID, vc) && vc.result_bool();
+            bool is_ped = false;
+            if (is_valid) {
+                rage::NativeCallContext pc{};
+                pc.push_u64(mh);
+                is_ped = inv_->invoke_guarded(nat::IS_MODEL_A_PED, pc) && pc.result_bool();
+            }
+            valid_mask_[validate_cursor_] = (is_valid && is_ped) ? 2 : 1;
+        }
+    }
 }
 
 void PedsModule::spawn_ped_model(uint64_t model_hash, const std::string& label) {
     if (!fibers_ || (online_ && online_->is_blocked())) return;
     fibers_->spawn_job("spawn_ped", [this, model_hash, label]() {
+        if (inv_->backend() != rage::InvokeBackend::MockPreview) {
+            rage::NativeCallContext vc{};
+            vc.push_u64(model_hash);
+            const bool valid_m = inv_->invoke_guarded(nat::IS_MODEL_VALID, vc) && vc.result_bool();
+            rage::NativeCallContext ipc{};
+            ipc.push_u64(model_hash);
+            const bool is_ped = valid_m && inv_->invoke_guarded(nat::IS_MODEL_A_PED, ipc) && ipc.result_bool();
+            if (!is_ped) {
+                NVI_LOG_WARN("PedSpawn: rejected non-ped/wardrobe-only model 0x%llX (%s)",
+                             static_cast<unsigned long long>(model_hash), label.c_str());
+                if (ui_) ui_->push_toast(i18n::tr("menu.peds"), label + " [Not a ped model]", render::ToastSeverity::Warn);
+                return;
+            }
+            rage::NativeCallContext rm{};
+            rm.push_u64(model_hash);
+            rm.push_bool(true);
+            inv_->invoke_guarded(nat::REQUEST_MODEL, rm);
+            for (int t = 0; t < 80; ++t) {
+                rage::NativeCallContext hl{};
+                hl.push_u64(model_hash);
+                if (inv_->invoke_guarded(nat::HAS_MODEL_LOADED, hl) && hl.result_bool()) break;
+                fibers_->yield_ms(25);
+            }
+        }
+
         rage::NativeCallContext pc{};
         if (!inv_->invoke_guarded(nat::PLAYER_PED_ID, pc)) return;
         const auto player_ped = pc.result_handle();
@@ -164,8 +231,23 @@ void PedsModule::spawn_ped_model(uint64_t model_hash, const std::string& label) 
 
         rage::EntityHandle spawned{};
         if (!inv_->spawn_ped(model_hash, pos, heading + 3.14159f, spawned) || !spawned.valid()) {
+            NVI_LOG_WARN("PedSpawn: spawn_ped failed for 0x%llX (%s)",
+                         static_cast<unsigned long long>(model_hash), label.c_str());
             if (ui_) ui_->push_toast(i18n::tr("menu.peds"), label + " [ERR]", render::ToastSeverity::Error);
             return;
+        }
+        // Async-created 1.0.2.1 peds start hidden until explicitly shown
+        {
+            rage::NativeCallContext vis{};
+            vis.push_handle(spawned);
+            vis.push_bool(true);
+            vis.push_bool(false);
+            inv_->invoke_guarded(nat::SET_ENTITY_VISIBLE, vis);
+        }
+        {
+            rage::NativeCallContext rel{};
+            rel.push_u64(model_hash);
+            inv_->invoke_guarded(nat::SET_MODEL_NO_LONGER, rel);
         }
         spawned_peds_.push_back(spawned);
 

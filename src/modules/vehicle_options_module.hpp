@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #pragma once
 #include "common/feature_registry.hpp"
 #include "core/fiber_scheduler.hpp"
@@ -19,10 +23,21 @@ struct VehicleTelemetry {
     bool use_mph = false;
 };
 
+struct PaintModItem {
+    uint32_t item_hash = 0;
+    int32_t r = 0;
+    int32_t g = 0;
+    int32_t b = 0;
+};
+
 struct DiscoveredModSlot {
     uint32_t slot_hash = 0;
+    int32_t category = -1;
+    bool is_paint = false;
+    uint32_t orig_item_hash = 0;
     std::string label;
     std::vector<uint32_t> item_hashes;
+    std::vector<PaintModItem> paints;
     int selected_index = -1; // -1 = Stock
 };
 
@@ -42,6 +57,21 @@ public:
     void repair_current_vehicle();
     void wash_current_vehicle();
     void flip_current_vehicle();
+    void remove_tracker();
+    void claim_ownership();
+
+    // Shared cleanroom helpers for VehicleSpawn + VehicleOptions
+    static int strip_tracker_only(rage::NativeInvoker* inv, rage::EntityHandle veh) noexcept;
+    static void claim_vehicle_ownership(
+        rage::NativeInvoker* inv,
+        rage::EntityHandle veh,
+        rage::EntityHandle ped,
+        bool unlock_doors = true) noexcept;
+    static int strip_tracker_and_claim(
+        rage::NativeInvoker* inv,
+        rage::EntityHandle veh,
+        rage::EntityHandle ped,
+        bool unlock_doors = true) noexcept;
 
     // Vehicle Customs controls
     void scan_current_vehicle_slots();
@@ -51,6 +81,7 @@ public:
     void request_high_detail_model();
     void apply_paint();
     void restore_original_paint();
+    void cycle_vehicle_preset(int dir);
     void refill_nitrous();
 
     [[nodiscard]] VehicleTelemetry telemetry() const noexcept { return tele_; }
@@ -71,9 +102,11 @@ private:
     rage::EntityHandle current_vehicle() noexcept;
     void toggle_door(int32_t door_idx);
     void shut_all_doors();
-    void apply_mod_slot_or_perf(uint32_t logical_slot, int level_idx);
+    void apply_mod_slot_or_perf(uint32_t logical_slot, const char* slot_alias_base, int level_idx);
+    void scan_vehicle_sync(rage::EntityHandle veh, bool show_toast);
     void apply_paint_to_vehicle(rage::EntityHandle veh);
     void cycle_discovered_slot(size_t slot_idx, int dir);
+    [[nodiscard]] const DiscoveredModSlot* find_discovered_slot(uint32_t logical_slot, const char* slot_alias_base) const noexcept;
 
     FeatureRegistry* reg_ = nullptr;
     rage::NativeInvoker* inv_ = nullptr;
@@ -153,7 +186,10 @@ private:
     std::array<bool, 12> extras_{};
 
     std::vector<DiscoveredModSlot> discovered_slots_;
+    std::vector<uint32_t> preset_hashes_;
+    int preset_idx_ = -1;
     rage::EntityHandle last_scanned_veh_{};
+    rage::EntityHandle auto_scan_requested_veh_{};
     VehicleTelemetry tele_{};
 };
 

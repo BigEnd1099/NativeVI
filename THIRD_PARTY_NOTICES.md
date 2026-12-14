@@ -1,6 +1,6 @@
 # Third-Party Notices and Ecosystem Acknowledgements
 
-NativeVI is an original, cleanroom MIT-licensed C++20 implementation. It contains zero game code, assets, or binaries, and is not affiliated with Rockstar Games or Take-Two Interactive.
+NativeVI is an original, proprietary (**All Rights Reserved**) C++20 implementation by BigEnd. It contains zero game code, assets, or binaries, and is not affiliated with Rockstar Games or Take-Two Interactive. Third-party open-source dependencies listed below remain under their respective licenses.
 
 ## Bundled Open-Source Dependencies
 

@@ -1,9 +1,14 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "modules/player_module.hpp"
 #include "common/hash.hpp"
 #include "common/logger.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 namespace nvi::modules {
 
@@ -49,13 +54,34 @@ constexpr uint64_t GET_PLAYER_CHARACTER_HASH        = 0x6BB683FC651CCE47ULL; // 
 constexpr uint64_t GET_PARTNER_PED                  = 0xDA47D31E9BE29968ULL; // ->h
 constexpr uint64_t CHANGE_PLAYER_TO_PED             = 0x0AB768C90340657CULL; // i32,h,b,b,b->
 constexpr uint64_t INV_GET_INVENTORY_ID             = 0x5C09919CEC2DCB5DULL; // h->i32
+constexpr uint64_t INV_GET_CHARACTER_INVENTORY_ID   = 0x1D700EA3D8997483ULL; // i32->i32
 constexpr uint64_t INV_GET_QUANTITY_IN_PATHSET      = 0xF130826A5222E183ULL; // i32,u32,u32->i64
+constexpr uint64_t INV_ADD_ITEM_TO_PED              = 0xCB938A84ADA7AA53ULL; // h,i32,u64,i32->u64
+constexpr uint64_t INV_APPLY_UPDATES                = 0x1CBAF3CD83359F0EULL; // ->
+constexpr uint64_t INV_GET_CHARACTER_ROOT_GUID      = 0x3A4F8A203A40DC55ULL; // i32,u64->
+constexpr uint64_t INV_GET_GUID_FROM_ITEMID         = 0xE7A37576779202C1ULL; // i32,u64,u32,u32,u64->b
+constexpr uint64_t GET_PED_MONEY                    = 0x45784518C096EBA4ULL; // h->u32
+constexpr uint64_t SET_PED_MONEY                    = 0x797B3E4A563769F1ULL; // h,i32->
+constexpr uint64_t STAT_LOG_MONEY_EARNED            = 0x591D551A3AEFC4CCULL; // u32,u64->
 } // namespace nat
 
 constexpr uint32_t kCurrencyItemHash = 0x7C407083U;
+constexpr uint32_t kWalletSlotHash   = 0xF8248DC6U;
 constexpr uint32_t kWalletPathHash   = 0x96F2DE61U;
 constexpr uint32_t kBankPathHash     = 0x545AA73AU;
 constexpr uint32_t kStashPathHash    = 0xA1768710U;
+
+struct CashPreset {
+    int64_t amount;
+    const char* label;
+};
+constexpr std::array<CashPreset, 5> kCashPresets{{
+    {1000LL, "$1,000"},
+    {10000LL, "$10,000"},
+    {100000LL, "$100,000"},
+    {1000000LL, "$1,000,000"},
+    {10000000LL, "$10,000,000"}
+}};
 
 struct ModelPreset {
     const char* name;
@@ -76,12 +102,14 @@ void PlayerModule::init(
     rage::NativeInvoker* inv,
     core::FiberScheduler* fibers,
     core::OnlineGuard* online,
-    input::InputManager* input) {
+    input::InputManager* input,
+    render::LinearUI* ui) {
     reg_ = reg;
     inv_ = inv;
     fibers_ = fibers;
     online_ = online;
     input_ = input;
+    ui_ = ui;
 
     reg_->register_page({"player", "root", "menu.player"});
     reg_->register_page({"player_movement", "player", "player.movement_sub"});
@@ -248,7 +276,7 @@ void PlayerModule::init(
         [this]() { return run_speed_mult_; },
         [this](float v) { run_speed_mult_ = std::clamp(v, 1.0f, 2.5f); }, {}, {}, ""});
 
-    // Wallet & Balances read-only display
+    // Wallet & Balances + Cash Injection
     auto fmt_cash = [](int64_t val) {
         char buf[32]{};
         std::snprintf(buf, sizeof(buf), "$%lld", static_cast<long long>(val));
@@ -263,6 +291,183 @@ void PlayerModule::init(
     reg_->register_item({"player.stash_cash", "player_wallet", "player.stash_cash", "player.stash_cash_desc",
         FeatureKind::Action, FeatureFlag::ReadOnly, 0.f, 1.f, 1.f, "",
         {}, {}, {}, [this, fmt_cash]() { return fmt_cash(cash_stash_); }, ""});
+    reg_->register_item({"player.pocket_cash", "player_wallet", "player.pocket_cash", "player.pocket_cash_desc",
+        FeatureKind::Action, FeatureFlag::ReadOnly, 0.f, 1.f, 1.f, "",
+        {}, {}, {}, [this, fmt_cash]() { return fmt_cash(cash_pocket_); }, ""});
+
+    reg_->register_item({"player.cash_amount", "player_wallet", "player.cash_amount", "player.cash_amount_desc",
+        FeatureKind::EnumCycle, FeatureFlag::None, 0.f, static_cast<float>(kCashPresets.size() - 1), 1.f, "",
+        [this]() { return static_cast<float>(cash_preset_idx_); },
+        [this](float v) {
+            const int n = static_cast<int>(kCashPresets.size());
+            cash_preset_idx_ = ((static_cast<int>(std::lround(v)) % n) + n) % n;
+        },
+        {},
+        [this]() { return std::string(kCashPresets[static_cast<size_t>(cash_preset_idx_)].label); },
+        ""});
+
+    reg_->register_item({"player.add_wallet_cash", "player_wallet", "player.add_wallet_cash", "player.add_wallet_cash_desc",
+        FeatureKind::Action, FeatureFlag::None, 0.f, 1.f, 1.f, "",
+        {}, {},
+        [this](uint64_t) {
+            trigger_add_cash(kCashPresets[static_cast<size_t>(cash_preset_idx_)].amount, false);
+        }, {}, ""});
+
+    reg_->register_item({"player.add_pocket_cash", "player_wallet", "player.add_pocket_cash", "player.add_pocket_cash_desc",
+        FeatureKind::Action, FeatureFlag::None, 0.f, 1.f, 1.f, "",
+        {}, {},
+        [this](uint64_t) {
+            trigger_add_cash(kCashPresets[static_cast<size_t>(cash_preset_idx_)].amount, true);
+        }, {}, ""});
+}
+
+int32_t PlayerModule::query_inventory_id(rage::EntityHandle ped) noexcept {
+    if (!inv_ || !ped.valid()) return 0;
+    rage::NativeCallContext iv{};
+    iv.push_handle(ped);
+    if (inv_->invoke_guarded(nat::INV_GET_INVENTORY_ID, iv)) {
+        const int32_t inv_id = iv.result_i32();
+        if (inv_id != 0 && inv_id != -1) return inv_id;
+    }
+    rage::NativeCallContext ch{};
+    ch.push_i32(0);
+    if (inv_->invoke_guarded(nat::INV_GET_CHARACTER_INVENTORY_ID, ch)) {
+        return ch.result_i32();
+    }
+    return 0;
+}
+
+int64_t PlayerModule::read_currency_balance(int32_t inv_id, uint32_t path_hash) noexcept {
+    if (!inv_ || inv_id == 0 || inv_id == -1) return 0;
+    rage::NativeCallContext q{};
+    q.push_i32(inv_id);
+    q.push_u32(kCurrencyItemHash);
+    q.push_u32(path_hash);
+    return inv_->invoke_guarded(nat::INV_GET_QUANTITY_IN_PATHSET, q)
+        ? static_cast<int64_t>(q.result_u64()) : 0;
+}
+
+void PlayerModule::trigger_add_cash(int64_t amount, bool pocket_only) {
+    if (!fibers_ || !inv_ || amount <= 0 || (online_ && online_->is_blocked())) return;
+    fibers_->spawn_job("player_add_cash", [this, amount, pocket_only]() {
+        const auto ped = query_player_ped();
+        if (!ped.valid()) return;
+
+        if (pocket_only) {
+            rage::NativeCallContext gm{};
+            gm.push_handle(ped);
+            const int64_t cur = inv_->invoke_guarded(nat::GET_PED_MONEY, gm)
+                ? static_cast<int64_t>(gm.result_u32()) : 0;
+            const int32_t next_val = static_cast<int32_t>(std::clamp<int64_t>(cur + amount, 0, 65000));
+            rage::NativeCallContext sm{};
+            sm.push_handle(ped);
+            sm.push_i32(next_val);
+            inv_->invoke_guarded(nat::SET_PED_MONEY, sm);
+            cash_pocket_ = next_val;
+            if (ui_) {
+                char msg[96]{};
+                std::snprintf(msg, sizeof(msg), "Ped pocket set to $%d", next_val);
+                ui_->push_toast("Wallet", msg, render::ToastSeverity::Success);
+            }
+            return;
+        }
+
+        const int32_t inv_id = query_inventory_id(ped);
+        const int64_t before_wallet = read_currency_balance(inv_id, kWalletPathHash);
+
+        alignas(16) uint64_t root_guid[8]{};
+        if (inv_id != 0 && inv_id != -1) {
+            rage::NativeCallContext rg{};
+            rg.push_i32(inv_id);
+            rg.push_u64(reinterpret_cast<uint64_t>(root_guid));
+            inv_->invoke_guarded(nat::INV_GET_CHARACTER_ROOT_GUID, rg);
+        }
+
+        alignas(16) uint64_t item_guid[8]{};
+        bool found_existing_guid = false;
+        if (inv_id != 0 && inv_id != -1) {
+            rage::NativeCallContext gg{};
+            gg.push_i32(inv_id);
+            gg.push_u64(reinterpret_cast<uint64_t>(root_guid));
+            gg.push_u32(kCurrencyItemHash);
+            gg.push_u32(kWalletSlotHash);
+            gg.push_u64(reinterpret_cast<uint64_t>(item_guid));
+            found_existing_guid = inv_->invoke_guarded(nat::INV_GET_GUID_FROM_ITEMID, gg) && gg.result_bool();
+        }
+
+        const int32_t clamped_amt = static_cast<int32_t>(std::clamp<int64_t>(amount, 1, 20000000));
+        alignas(16) uint64_t out_guid[16]{};
+        if (found_existing_guid) {
+            std::memcpy(out_guid, item_guid, sizeof(item_guid));
+        }
+
+        rage::NativeCallContext add_ctx{};
+        add_ctx.push_handle(ped);
+        add_ctx.push_u32(kCurrencyItemHash);
+        add_ctx.push_u64(reinterpret_cast<uint64_t>(out_guid));
+        add_ctx.push_i32(clamped_amt);
+        const bool add_ok = inv_->invoke_guarded(nat::INV_ADD_ITEM_TO_PED, add_ctx);
+        const uint64_t add_ret = add_ok ? add_ctx.result_u64() : 0ULL;
+
+        {
+            rage::NativeCallContext upd{};
+            inv_->invoke_guarded(nat::INV_APPLY_UPDATES, upd);
+        }
+
+        fibers_->yield_ms(60);
+        int64_t after_wallet = read_currency_balance(inv_id, kWalletPathHash);
+
+        // Retry once passing root_guid in case empty-wallet expects parent node GUID
+        if (after_wallet <= before_wallet && root_guid[0] != 0) {
+            alignas(16) uint64_t retry_guid[16]{};
+            std::memcpy(retry_guid, root_guid, sizeof(root_guid));
+            rage::NativeCallContext r2{};
+            r2.push_handle(ped);
+            r2.push_u32(kCurrencyItemHash);
+            r2.push_u64(reinterpret_cast<uint64_t>(retry_guid));
+            r2.push_i32(clamped_amt);
+            inv_->invoke_guarded(nat::INV_ADD_ITEM_TO_PED, r2);
+            rage::NativeCallContext upd{};
+            inv_->invoke_guarded(nat::INV_APPLY_UPDATES, upd);
+            fibers_->yield_ms(60);
+            after_wallet = read_currency_balance(inv_id, kWalletPathHash);
+        }
+
+        cash_wallet_ = after_wallet;
+        NVI_LOG_INFO("PlayerModule::add_cash inv_id=0x%X existing_guid=%d add_ok=%d ret=0x%llX before=%lld after=%lld",
+                     inv_id, found_existing_guid ? 1 : 0, add_ok ? 1 : 0,
+                     static_cast<unsigned long long>(add_ret),
+                     static_cast<long long>(before_wallet),
+                     static_cast<long long>(after_wallet));
+
+        if (after_wallet > before_wallet) {
+            if (ui_) {
+                char msg[96]{};
+                std::snprintf(msg, sizeof(msg), "Wallet +$%lld (now $%lld)",
+                              static_cast<long long>(after_wallet - before_wallet),
+                              static_cast<long long>(after_wallet));
+                ui_->push_toast("Wallet", msg, render::ToastSeverity::Success);
+            }
+        } else {
+            // Also bump ped pocket money (16-bit fallback) and notify honestly
+            rage::NativeCallContext gm{};
+            gm.push_handle(ped);
+            const int64_t cur_pocket = inv_->invoke_guarded(nat::GET_PED_MONEY, gm)
+                ? static_cast<int64_t>(gm.result_u32()) : 0;
+            const int32_t next_pocket = static_cast<int32_t>(std::clamp<int64_t>(cur_pocket + amount, 0, 65000));
+            rage::NativeCallContext sm{};
+            sm.push_handle(ped);
+            sm.push_i32(next_pocket);
+            inv_->invoke_guarded(nat::SET_PED_MONEY, sm);
+            cash_pocket_ = next_pocket;
+            if (ui_) {
+                char msg[112]{};
+                std::snprintf(msg, sizeof(msg), "Inventory blocked ($%lld unchanged); pocket=$%d (see nativevi.log)",
+                              static_cast<long long>(after_wallet), next_pocket);
+                ui_->push_toast("Wallet", msg, render::ToastSeverity::Warn);
+            }
+        }
+    });
 }
 
 rage::EntityHandle PlayerModule::query_player_ped() noexcept {
@@ -616,21 +821,16 @@ void PlayerModule::on_script_tick(double dt_seconds) {
 
     // Refresh currency balances gently
     {
-        rage::NativeCallContext iv{};
-        iv.push_handle(ped);
-        if (inv_->invoke_guarded(nat::INV_GET_INVENTORY_ID, iv)) {
-            const int32_t inv_id = iv.result_i32();
-            auto read_bal = [&](uint32_t path_hash) -> int64_t {
-                rage::NativeCallContext q{};
-                q.push_i32(inv_id);
-                q.push_u32(kCurrencyItemHash);
-                q.push_u32(path_hash);
-                return inv_->invoke_guarded(nat::INV_GET_QUANTITY_IN_PATHSET, q)
-                    ? static_cast<int64_t>(q.result_u64()) : 0;
-            };
-            cash_wallet_ = read_bal(kWalletPathHash);
-            cash_bank_ = read_bal(kBankPathHash);
-            cash_stash_ = read_bal(kStashPathHash);
+        const int32_t inv_id = query_inventory_id(ped);
+        if (inv_id != 0 && inv_id != -1) {
+            cash_wallet_ = read_currency_balance(inv_id, kWalletPathHash);
+            cash_bank_ = read_currency_balance(inv_id, kBankPathHash);
+            cash_stash_ = read_currency_balance(inv_id, kStashPathHash);
+        }
+        rage::NativeCallContext gm{};
+        gm.push_handle(ped);
+        if (inv_->invoke_guarded(nat::GET_PED_MONEY, gm)) {
+            cash_pocket_ = static_cast<int32_t>(gm.result_u32());
         }
     }
 

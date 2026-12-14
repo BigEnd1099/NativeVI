@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #pragma once
 #include "nativevi/host_bridge.h"
 #include <cstdint>
@@ -157,6 +161,15 @@ struct MockWorldState {
     float vehicle_dirt = 0.0f;
     float water_height_offset = 0.0f;
     float wind_speed = 2.0f;
+
+    int64_t cash_wallet = 4250;
+    int64_t cash_bank = 18500;
+    int64_t cash_stash = 1200;
+    int32_t ped_money = 500;
+
+    bool veh_owned_by_player = false;
+    bool veh_stolen = true;
+    bool veh_has_tracker = true;
 };
 
 struct QuarantineEntry {

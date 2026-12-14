@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "input/input_manager.hpp"
 #include "common/ini_config.hpp"
 #include "common/logger.hpp"
@@ -312,10 +316,18 @@ bool InputManager::handle_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, boo
     if (is_key_down_msg || is_key_up_msg) {
         const int vk = static_cast<int>(wp & 0xFF);
         const bool was_down = key_down_[vk];
+        wndproc_saw_keyboard_ = true;
         key_down_[vk] = is_key_down_msg;
+        fb_key_down_[vk] = is_key_down_msg;
         if (is_key_down_msg) {
             last_was_gamepad_ = false;
-            last_wndproc_vk_ms_[vk] = GetTickCount64();
+            const uint64_t now_ms = GetTickCount64();
+            last_wndproc_vk_ms_[vk] = now_ms;
+            if (!is_repeat) {
+                fb_repeat_next_ms_[vk] = now_ms + 500ULL;
+            }
+        } else {
+            fb_repeat_next_ms_[vk] = 0;
         }
 
         // Interactive hotkey capture
@@ -435,6 +447,9 @@ void InputManager::poll_gameinput(GamepadSnapshot& out) {
 }
 
 void InputManager::poll_keyboard_fallback() {
+    // Once WndProc has delivered real keyboard messages, never double-fire via GetAsyncKeyState.
+    if (wndproc_saw_keyboard_) return;
+
     HWND fg = GetForegroundWindow();
     if (!fg) return;
     DWORD fg_pid = 0;
@@ -443,12 +458,12 @@ void InputManager::poll_keyboard_fallback() {
 
     const uint64_t now_ms = GetTickCount64();
 
-    // Bound hotkeys fallback (handles layers where SDL3 / RawInput / overlay swallows WM_KEYDOWN)
+    // Bound hotkeys fallback (only when WndProc never receives keyboard events)
     if (!capturing_ && !search_focused_) {
         for (size_t i = 0; i < static_cast<size_t>(BindAction::Count); ++i) {
             const int vk = binds_[i];
             if (vk <= 0 || vk >= 256) continue;
-            if (now_ms - last_wndproc_vk_ms_[vk] <= 150) {
+            if (now_ms - last_wndproc_vk_ms_[vk] <= 650) {
                 fb_key_down_[vk] = key_down_[vk];
                 continue;
             }
@@ -484,7 +499,7 @@ void InputManager::poll_keyboard_fallback() {
         {VK_TAB,      NavEvent::Favourite, false},
     };
     for (const auto& nk : kNavKeys) {
-        if (now_ms - last_wndproc_vk_ms_[nk.vk] <= 150) {
+        if (now_ms - last_wndproc_vk_ms_[nk.vk] <= 650) {
             fb_key_down_[nk.vk] = key_down_[nk.vk];
             continue;
         }
@@ -493,9 +508,11 @@ void InputManager::poll_keyboard_fallback() {
             last_was_gamepad_ = false;
             push_nav(nk.ev);
             fb_repeat_next_ms_[nk.vk] = now_ms + 320;
-        } else if (down && nk.allow_repeat && now_ms >= fb_repeat_next_ms_[nk.vk]) {
+        } else if (down && nk.allow_repeat && fb_repeat_next_ms_[nk.vk] > 0 && now_ms >= fb_repeat_next_ms_[nk.vk]) {
             push_nav(nk.ev);
             fb_repeat_next_ms_[nk.vk] = now_ms + 75;
+        } else if (!down) {
+            fb_repeat_next_ms_[nk.vk] = 0;
         }
         fb_key_down_[nk.vk] = down;
     }

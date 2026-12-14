@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "nativevi/plugin_sdk.h"
 #include <windows.h>
 #include <cstdio>
@@ -20,7 +24,7 @@ extern "C" __declspec(dllexport) int32_t nvi_plugin_init(const NviPluginApiV1* a
     std::snprintf(out_info->version, sizeof(out_info->version), "1.0.0");
     std::snprintf(out_info->author, sizeof(out_info->author), "NativeVI");
     std::snprintf(out_info->description, sizeof(out_info->description),
-                  "Reference cleanroom MIT SDK plugin exercising capability inspection and /MT heap safety.");
+                  "Reference NativeVI SDK plugin exercising capability inspection and /MT heap safety.");
 
     // Exercise two-call capability catalog query + cross-CRT host_alloc/host_free
     if (api->list_capabilities_json && api->host_alloc && api->host_free) {

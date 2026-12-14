@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "modules/animations_module.hpp"
 #include "common/hash.hpp"
 #include "common/i18n.hpp"
@@ -8,28 +12,30 @@ namespace nvi::modules {
 namespace {
 namespace nat {
 constexpr uint64_t PLAYER_PED_ID                  = 0x6471F11FF69D8A77ULL;
-constexpr uint64_t CLEAR_PED_TASKS_IMMEDIATELY    = 0x834CDF67555CB075ULL;
-constexpr uint64_t START_SCENARIO_IN_PLACE_HASH   = 0xEDD6EAB0ADB4ABC9ULL;
+constexpr uint64_t GET_ENTITY_COORDS              = 0x6C660BB25792A0F9ULL;
+constexpr uint64_t GET_ENTITY_HEADING             = 0x91D0AAF83DCF226AULL;
+constexpr uint64_t CLEAR_PED_TASKS_IMMEDIATELY    = 0x834CDF67555CB075ULL; // 4 cells
+constexpr uint64_t TASK_HANDS_UP                  = 0x865806EF0D154CE6ULL; // 7 cells
+constexpr uint64_t TASK_COWER                     = 0x716F71EAC14E0161ULL; // 6 cells
+constexpr uint64_t TASK_GUARD_CURRENT_POSITION    = 0x8D1C034BB5A75B85ULL; // 5 cells
+constexpr uint64_t TASK_JUMP                      = 0xFB1F984EF51BF79EULL; // 3 cells
+constexpr uint64_t TASK_CLIMB                     = 0xBCAEED0E7626033DULL; // 3 cells
+constexpr uint64_t TASK_USE_NEAREST_SCENARIO      = 0x9991D4F1CDD40215ULL; // 10 cells
+constexpr uint64_t START_SCENARIO_IN_PLACE_HASH   = 0xEDD6EAB0ADB4ABC9ULL; // 8 cells
 } // namespace nat
 
-struct BuiltinScenario {
+struct PlayerTaskEntry {
+    int kind;
     const char* name;
-    const char* scenario_key;
 };
 
-constexpr std::array<BuiltinScenario, 12> kBuiltinScenarios{{
-    {"Smoke Cigarette",   "WORLD_HUMAN_SMOKING"},
-    {"Drink Coffee",      "WORLD_HUMAN_AA_COFFEE"},
-    {"Lean Against Wall", "WORLD_HUMAN_LEANING"},
-    {"Cross Arms / Guard","WORLD_HUMAN_GUARD_STAND"},
-    {"Take Photos",       "WORLD_HUMAN_PAPARAZZI"},
-    {"Sit On Bench",      "PROP_HUMAN_SEAT_BENCH"},
-    {"Clipboard Inspect", "WORLD_HUMAN_CLIPBOARD"},
-    {"Flex Muscles",      "WORLD_HUMAN_MUSCLE_FLEX"},
-    {"Look Through Binocs","WORLD_HUMAN_BINOCULARS"},
-    {"Cheer / Party",     "WORLD_HUMAN_CHEERING"},
-    {"Meditate / Yoga",   "WORLD_HUMAN_YOGA"},
-    {"Sunbathe",          "WORLD_HUMAN_SUNBATHE"}
+constexpr std::array<PlayerTaskEntry, 6> kPlayerActionTasks{{
+    {0, "Hands Up"},
+    {1, "Cower / Duck"},
+    {2, "Guard Stance"},
+    {3, "Jump"},
+    {4, "Climb / Vault"},
+    {5, "Use Nearest World Scenario"},
 }};
 } // namespace
 
@@ -59,16 +65,15 @@ void AnimationsModule::init(
         [this]() { return loop_scenario_ ? 1.f : 0.f; },
         [this](float v) { loop_scenario_ = v > 0.5f; }, {}, {}, ""});
 
+    for (size_t i = 0; i < kPlayerActionTasks.size(); ++i) {
+        const auto& t = kPlayerActionTasks[i];
+        reg_->register_item({"anim.act_" + std::to_string(i), "animations", t.name, "anim.scenario_item_desc",
+            FeatureKind::Action, FeatureFlag::None, 0.f, 1.f, 1.f, "", {}, {},
+            [this, kind = t.kind, name = std::string(t.name)](uint64_t) { play_player_task(kind, name); }, {}, ""});
+    }
+
     reg_->register_item({"anim.scenarios_sub", "animations", "anim.scenarios_sub", "anim.scenarios_sub_desc",
         FeatureKind::Submenu, FeatureFlag::None, 0.f, 1.f, 1.f, "", {}, {}, {}, {}, "anim_scenarios"});
-
-    for (size_t i = 0; i < kBuiltinScenarios.size(); ++i) {
-        const auto& sc = kBuiltinScenarios[i];
-        const uint32_t h = hash::joaat32(sc.scenario_key);
-        reg_->register_item({"anim.sc_" + std::to_string(i), "anim_scenarios", sc.name, "anim.scenario_item_desc",
-            FeatureKind::Action, FeatureFlag::None, 0.f, 1.f, 1.f, "", {}, {},
-            [this, h, name = std::string(sc.name)](uint64_t) { start_scenario_hash(h, name); }, {}, ""});
-    }
 
     if (catalogs_ && !catalogs_->scenarios().empty()) {
         reg_->register_dynamic_page("anim_scenarios", [this]() -> std::vector<FeatureItem> {
@@ -104,6 +109,97 @@ void AnimationsModule::stop_all_tasks() {
         c.push_bool(true);
         inv_->invoke_guarded(nat::CLEAR_PED_TASKS_IMMEDIATELY, c);
         if (ui_) ui_->push_toast(i18n::tr("menu.animations"), i18n::tr("anim.stop_all"), render::ToastSeverity::Info);
+    });
+}
+
+void AnimationsModule::play_player_task(int task_kind, const std::string& label) {
+    if (!fibers_ || (online_ && online_->is_blocked())) return;
+    fibers_->spawn_job("anim_player_task", [this, task_kind, label]() {
+        rage::NativeCallContext pc{};
+        if (!inv_->invoke_guarded(nat::PLAYER_PED_ID, pc)) return;
+        const auto ped = pc.result_handle();
+        if (!ped.valid()) return;
+
+        // Clear any blocking scenario/task first
+        {
+            rage::NativeCallContext cl{};
+            cl.push_handle(ped);
+            cl.push_bool(true);
+            cl.push_bool(true);
+            inv_->invoke_guarded(nat::CLEAR_PED_TASKS_IMMEDIATELY, cl);
+        }
+
+        const int32_t dur = loop_scenario_ ? -1 : 5000;
+        switch (task_kind) {
+            case 0: { // TASK_HANDS_UP (7 cells)
+                rage::NativeCallContext c{};
+                c.push_handle(ped);
+                c.push_i32(dur);
+                c.push_handle({});
+                c.push_i32(0);
+                c.push_i32(0);
+                inv_->invoke_guarded(nat::TASK_HANDS_UP, c);
+                break;
+            }
+            case 1: { // TASK_COWER (6 cells)
+                rage::NativeCallContext c{};
+                c.push_handle(ped);
+                c.push_i32(dur);
+                c.push_handle({});
+                c.push_i32(0);
+                inv_->invoke_guarded(nat::TASK_COWER, c);
+                break;
+            }
+            case 2: { // TASK_GUARD_CURRENT_POSITION (5 cells)
+                float heading = 0.f;
+                rage::NativeCallContext hc{};
+                hc.push_handle(ped);
+                if (inv_->invoke_guarded(nat::GET_ENTITY_HEADING, hc)) heading = hc.result_f32();
+                rage::NativeCallContext c{};
+                c.push_handle(ped);
+                c.push_f32(heading);
+                c.push_f32(3.0f);
+                c.push_bool(true);
+                inv_->invoke_guarded(nat::TASK_GUARD_CURRENT_POSITION, c);
+                break;
+            }
+            case 3: { // TASK_JUMP (3 cells)
+                rage::NativeCallContext c{};
+                c.push_handle(ped);
+                c.push_bool(true);
+                inv_->invoke_guarded(nat::TASK_JUMP, c);
+                break;
+            }
+            case 4: { // TASK_CLIMB (3 cells)
+                rage::NativeCallContext c{};
+                c.push_handle(ped);
+                c.push_bool(true);
+                inv_->invoke_guarded(nat::TASK_CLIMB, c);
+                break;
+            }
+            case 5: { // TASK_USE_NEAREST_SCENARIO_TO_COORD (10 cells)
+                rage::NativeCallContext gc{};
+                gc.push_handle(ped);
+                gc.push_bool(true);
+                if (inv_->invoke_guarded(nat::GET_ENTITY_COORDS, gc)) {
+                    const auto pos = gc.result_vec3_packed();
+                    rage::NativeCallContext c{};
+                    c.push_handle(ped);
+                    c.push_vec3_packed(pos);
+                    c.push_f32(15.0f);
+                    c.push_i32(dur);
+                    c.push_bool(true);
+                    c.push_bool(true);
+                    c.push_bool(true);
+                    c.push_bool(false);
+                    inv_->invoke_guarded(nat::TASK_USE_NEAREST_SCENARIO, c);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        if (ui_) ui_->push_toast(i18n::tr("menu.animations"), label, render::ToastSeverity::Success);
     });
 }
 

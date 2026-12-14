@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include <windows.h>
 
 #include "nativevi/host_bridge.h"
@@ -145,6 +149,7 @@ void cb_on_script_tick(double dt_seconds) {
     g_rt->mod_veh_options.on_script_tick(dt_seconds);
     g_rt->mod_wardrobe.on_script_tick(dt_seconds);
     g_rt->mod_inspector.on_script_tick(dt_seconds);
+    g_rt->mod_peds.on_script_tick(dt_seconds);
     g_rt->mod_world.on_script_tick(dt_seconds);
     g_rt->mod_visuals.on_script_tick(dt_seconds);
     g_rt->mod_mission.on_script_tick(dt_seconds);
@@ -328,7 +333,7 @@ extern "C" __declspec(dllexport) int32_t nvi_core_init(
     rt->macros.reload_all();
     nvi::modules::register_root_menu(rt->registry);
 
-    rt->mod_player.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->input);
+    rt->mod_player.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->input, &rt->ui);
     rt->mod_teleport.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->ui, &rt->catalogs);
     rt->mod_weapons.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->ui, &rt->catalogs);
     rt->mod_veh_spawn.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->ui, &rt->catalogs);
@@ -337,7 +342,7 @@ extern "C" __declspec(dllexport) int32_t nvi_core_init(
     rt->mod_animations.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->ui, &rt->catalogs);
     rt->mod_peds.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->ui, &rt->catalogs);
     rt->mod_world.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online);
-    rt->mod_visuals.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->ui);
+    rt->mod_visuals.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->ui, &rt->input);
     rt->mod_mission.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->input, &rt->ui, rt->host_name, rt->build_name);
     rt->mod_creator.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->input, &rt->ui, &rt->catalogs);
     rt->mod_inspector.init(&rt->registry, &rt->invoker, &rt->fibers, &rt->online, &rt->ui, &rt->catalogs, &rt->mod_creator);
@@ -355,10 +360,15 @@ extern "C" __declspec(dllexport) int32_t nvi_core_init(
         });
     rt->plugins.reload_all();
     rt->ui.init(&rt->registry, &rt->input);
-    rt->ui.set_open(bridge->host_kind == NVI_HOST_PREVIEW);
-    rt->ui.push_toast("NativeVI", nvi::i18n::tr("toast.ready"), nvi::render::ToastSeverity::Success);
+    const bool is_hot_reload = (bridge->swap_chain != nullptr && bridge->host_kind != NVI_HOST_PREVIEW);
+    rt->ui.set_open(bridge->host_kind == NVI_HOST_PREVIEW || is_hot_reload);
+    rt->ui.push_toast(
+        "NativeVI",
+        is_hot_reload ? "NativeVI_Core hot-reloaded!" : nvi::i18n::tr("toast.ready"),
+        nvi::render::ToastSeverity::Success);
     if (bridge->host_kind == NVI_HOST_VICEHOOK && bridge->vicehook.showNotification) {
-        bridge->vicehook.showNotification("NativeVI ready: press F4 or RB+Right");
+        bridge->vicehook.showNotification(
+            is_hot_reload ? "NativeVI_Core hot-reloaded!" : "NativeVI ready: press F4 or RB+Right");
     }
 
     g_rt = std::move(rt);

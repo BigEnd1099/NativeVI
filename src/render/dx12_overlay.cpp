@@ -1,3 +1,7 @@
+// Copyright (c) 2026 BigEnd. All Rights Reserved.
+// Proprietary and confidential. Unauthorized copying, modification, redistribution,
+// or use for AI/ML training, scraping, or automated code copying is strictly prohibited.
+
 #include "render/dx12_overlay.hpp"
 #include "common/logger.hpp"
 #include "common/paths.hpp"
@@ -293,6 +297,20 @@ void Dx12Overlay::on_present(
     }
 
     ImGui_ImplWin32_NewFrame();
+    {
+        // Keep ImGui DisplaySize locked to the real DX12 swapchain backbuffer so DPI scaling never clips bottom-right HUD/toasts.
+        ImGuiIO& io = ImGui::GetIO();
+        if (io.DisplaySize.x > 0.0f && io.DisplaySize.y > 0.0f &&
+            (static_cast<uint32_t>(io.DisplaySize.x) != width_ ||
+             static_cast<uint32_t>(io.DisplaySize.y) != height_)) {
+            if (io.MousePos.x != -FLT_MAX && io.MousePos.y != -FLT_MAX) {
+                io.MousePos.x *= static_cast<float>(width_) / io.DisplaySize.x;
+                io.MousePos.y *= static_cast<float>(height_) / io.DisplaySize.y;
+            }
+        }
+        io.DisplaySize = ImVec2(static_cast<float>(width_), static_cast<float>(height_));
+        io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+    }
     ImGui::NewFrame();
 
     if (draw_ui) {

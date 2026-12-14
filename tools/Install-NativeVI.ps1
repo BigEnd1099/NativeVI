@@ -5,10 +5,13 @@ param(
     [ValidateSet("ViceHook", "ProxyVersion", "ProxyXInput")]
     [string]$Mode = "ViceHook",
 
-    [string]$BinDir = (Join-Path $PSScriptRoot "..\build\windows-x64-release\Release")
+    [string]$BinDir = ""
 )
 
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($BinDir)) {
+    $BinDir = Join-Path $PSScriptRoot "..\build\windows-x64-release\Release"
+}
 if (-not (Test-Path $GameDir)) {
     throw "Game directory not found: $GameDir"
 }
